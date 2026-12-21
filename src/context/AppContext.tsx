@@ -1,0 +1,1395 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { getCopy } from '@shared/i18n';
+import type {
+  AppSettings,
+  AuvaBridge,
+  DownloadItem,
+  HomeFeed,
+  LiveRoomState,
+  LyricsRecord,
+  NavTab,
+  Playlist,
+  RepeatMode,
+  RightPanelMode,
+  RoutineRule,
+  Song,
+  StatsSnapshot,
+  StreamInfo,
+  TanyaResult,
+  UpdateState,
+  YtAccountInfo,
+} from '@shared/types';
+import { audioDsp } from '../audio/dspEngine';
+import { extractCoverPalette } from '../utils/coverPalette';
+
+declare global {
+  interface Window {
+    auva: AuvaBridge;
+  }
+}
+
+export type StageOverlay = 'none' | 'expanded' | 'ambient' | 'night' | 'recap';
+
+interface AppContextValue {
+  settings: AppSettings;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  copy: ReturnType<typeof getCopy>;
+
+  activeTab: NavTab;
+  setActiveTab: (tab: NavTab) => void;
+  rightPanel: RightPanelMode;
+  setRightPanel: (mode: RightPanelMode) => void;
+  overlay: StageOverlay;
+  setOverlay: (ov: StageOverlay) => void;
+  settingsSection: string;
+  setSettingsSection: (sec: string) => void;
+
+  // Library & Data
+  homeFeed: HomeFeed | null;
+  homeLoading: boolean;
+  refreshHome: () => Promise<void>;
+  likedSongs: Song[];
+  likedSet: Set<string>;
+  playlists: Playlist[];
+  localSongs: Song[];
+  allSongs: Song[];
+  recentSearches: string[];
+  refreshLibrary: () => Promise<void>;
+  stats: StatsSnapshot | null;
+  refreshStats: () => Promise<void>;
+
+  // Player
+  currentSong: Song | null;
+  streamInfo: StreamInfo | null;
+  isPlaying: boolean;
+  isLoadingStream: boolean;
+  streamError: string | null;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  queue: Song[];
+  queueIndex: number;
+  sleepRemainingSec: number | null;
+  sleepEndOfTrack: boolean;
+
+  playSong: (song: Song, newQueue?: Song[]) => Promise<void>;
+  togglePlay: () => Promise<void>;
+  playNext: () => Promise<void>;
+  playPrev: () => Promise<void>;
+  seekTo: (sec: number) => void;
+  setVolumePct: (pct: number) => void;
+  toggleMute: () => void;
+  toggleShuffle: () => void;
+  cycleRepeat: () => void;
+  addToQueue: (song: Song) => void;
+  removeFromQueue: (index: number) => void;
+  clearQueue: () => void;
+  startRadioFor: (song: Song) => Promise<void>;
+  toggleLike: (song: Song) => Promise<void>;
+  setSleepTimerMinutes: (minutes: number | 'end' | null) => void;
+  retryStream: () => Promise<void>;
+
+  // Lyrics
+  lyrics: LyricsRecord | null;
+  lyricsLoading: boolean;
+  romanizedLines: string[];
+  translatedLines: string[];
+  translating: boolean;
+  refreshLyrics: (song?: Song | null) => Promise<void>;
+  adjustLyricsShift: (deltaMs: number) => Promise<void>;
+  runLyricsTranslation: () => Promise<void>;
+
+  // Playlist picker modal
+  playlistPickerSong: Song | null;
+  setPlaylistPickerSong: (song: Song | null) => void;
+
+  // Tanya Auva
+  lastTanya: TanyaResult | null;
+  askAndRunTanya: (query: string) => Promise<TanyaResult>;
+  pendingSearchQuery: string;
+  setPendingSearchQuery: (q: string) => void;
+
+  // Toast feedback
+  toast: string | null;
+  showToast: (msg: string) => void;
+
+  // Google / YT Music Account
+  ytAccount: YtAccountInfo;
+  signInChromeOAuth: () => Promise<void>;
+  signingInChrome: boolean;
+  signInGoogle: () => Promise<void>;
+  signOutGoogle: () => Promise<void>;
+  syncYtLibrary: () => Promise<void>;
+  syncingYt: boolean;
+
+  // Auto-Updater (delta updates without re-downloading .exe)
+  updateState: UpdateState;
+  checkForUpdates: () => Promise<void>;
+  downloadUpdate: () => Promise<void>;
+  installUpdateNow: () => Promise<void>;
+
+  // Offline Downloads
+  downloads: DownloadItem[];
+  downloadedSet: Set<string>;
+  downloadSong: (song: Song) => Promise<void>;
+  deleteDownload: (songId: string) => Promise<void>;
+  refreshDownloads: () => Promise<void>;
+
+  // Live Room (Dengar Bersama)
+  liveState: LiveRoomState;
+  setLiveState: React.Dispatch<React.SetStateAction<LiveRoomState>>;
+
+  // Desktop Island
+  islandOpen: boolean;
+  toggleDesktopIsland: () => Promise<void>;
+
+  // Routines
+  routines: RoutineRule[];
+  saveRoutines: (rules: RoutineRule[]) => Promise<void>;
+}
+
+const DEFAULT_CLIENT_SETTINGS: AppSettings = {
+  language: 'id',
+  themeMode: 'dark',
+  accentPreset: 'senja',
+  followCoverColor: true,
+  coverGlow: true,
+  fontFamily: 'Plus Jakarta Sans',
+  displayScale: 1.0,
+  smoothMotion: true,
+  miniPlayerMaterial: 'frosted',
+  chorusMarks: true,
+  audioQuality: 'clear',
+  crossfadeSec: 0,
+  gapless: true,
+  saveHistory: true,
+  saveSearches: true,
+  lyricsFontSize: 21,
+  lyricsLineGap: 18,
+  lyricsFollowSung: true,
+  lyricsSoftOthers: true,
+  lyricsDotsInPauses: true,
+  romanizeMode: 'under',
+  translationEnabled: false,
+  translationProvider: 'free',
+  translationTargetLang: 'id',
+  translationApiKey: '',
+  translationModel: 'gpt-4o-mini',
+  translationEndpoint: '',
+  tanyaInSearch: true,
+  localFolders: [],
+  autoCheckUpdates: true,
+  eq: {
+    enabled: false,
+    presetId: 'flat',
+    presetName: 'Flat (Original)',
+    preampDb: 0,
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    playbackRate: 1.0,
+    preservesPitch: true,
+    roomWet: 0,
+    bassWarmthDb: 0,
+    loudnessNormalize: true,
+  },
+};
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_CLIENT_SETTINGS);
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [rightPanel, setRightPanel] = useState<RightPanelMode>('closed');
+  const [overlay, setOverlay] = useState<StageOverlay>('none');
+  const [settingsSection, setSettingsSection] = useState<string>('account');
+
+  const [homeFeed, setHomeFeed] = useState<HomeFeed | null>(null);
+  const [homeLoading, setHomeLoading] = useState(true);
+  const [likedSongs, setLikedSongs] = useState<Song[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [localSongs, setLocalSongs] = useState<Song[]>([]);
+  const [allSongs, setAllSongs] = useState<Song[]>([]);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [stats, setStats] = useState<StatsSnapshot | null>(null);
+
+  const [currentSong, setCurrentSong] = useState<Song | null>(null);
+  const [streamInfo, setStreamInfo] = useState<StreamInfo | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoadingStream, setIsLoadingStream] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(85);
+  const [muted, setMuted] = useState(false);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>('off');
+  const [queue, setQueue] = useState<Song[]>([]);
+  const [queueIndex, setQueueIndex] = useState(-1);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+  const [sleepEndOfTrack, setSleepEndOfTrack] = useState(false);
+
+  const [lyrics, setLyrics] = useState<LyricsRecord | null>(null);
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [romanizedLines, setRomanizedLines] = useState<string[]>([]);
+  const [translatedLines, setTranslatedLines] = useState<string[]>([]);
+  const [translating, setTranslating] = useState(false);
+
+  const [playlistPickerSong, setPlaylistPickerSong] = useState<Song | null>(null);
+  const [lastTanya, setLastTanya] = useState<TanyaResult | null>(null);
+  const [pendingSearchQuery, setPendingSearchQuery] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [ytAccount, setYtAccount] = useState<YtAccountInfo>({
+    signedIn: false,
+    name: null,
+    handle: null,
+    photoUrl: null,
+    authMode: null,
+    oauthConfigured: false,
+  });
+  const [signingInChrome, setSigningInChrome] = useState(false);
+  const [syncingYt, setSyncingYt] = useState(false);
+  const [updateState, setUpdateState] = useState<UpdateState>({
+    status: 'idle',
+    currentVersion: '1.0.0',
+    latestVersion: null,
+    releaseNotes: null,
+    progressPct: 0,
+    bytesPerSecond: 0,
+    transferred: 0,
+    total: 0,
+    error: null,
+    checkedAt: null,
+    isPackaged: false,
+    repoConfigured: false,
+  });
+  const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [liveState, setLiveState] = useState<LiveRoomState>({
+    role: 'idle',
+    roomCode: '',
+    joinUrl: '',
+    hostName: '',
+    members: [],
+    currentSong: null,
+    isPlaying: false,
+    positionSec: 0,
+    updatedAt: 0,
+    messages: [],
+  });
+  const [islandOpen, setIslandOpen] = useState(false);
+  const [routines, setRoutines] = useState<RoutineRule[]>([]);
+  const prefetchedIdRef = useRef<string | null>(null);
+  const lastGuestSyncRef = useRef<number>(0);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playedMsAccRef = useRef(0);
+  const lastTickRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const currentSongRef = useRef(currentSong);
+  currentSongRef.current = currentSong;
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const queueIndexRef = useRef(queueIndex);
+  queueIndexRef.current = queueIndex;
+  const repeatRef = useRef(repeat);
+  repeatRef.current = repeat;
+  const shuffleRef = useRef(shuffle);
+  shuffleRef.current = shuffle;
+  const sleepEndRef = useRef(sleepEndOfTrack);
+  sleepEndRef.current = sleepEndOfTrack;
+
+  const copy = getCopy(settings.language);
+  const likedSet = new Set(likedSongs.map((s) => s.id));
+  const downloadedSet = new Set(downloads.filter((d) => d.state === 'done').map((d) => d.songId));
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const refreshDownloads = useCallback(async () => {
+    if (!window.auva) return;
+    const list = await window.auva.listDownloads();
+    setDownloads(list);
+  }, []);
+
+  const downloadSong = useCallback(
+    async (song: Song) => {
+      if (!window.auva) return;
+      showToast(settingsRef.current.language === 'id' ? `Mengunduh offline: ${song.title}...` : `Downloading offline: ${song.title}...`);
+      const item = await window.auva.downloadSong(song);
+      await refreshDownloads();
+      if (item.state === 'done') {
+        showToast(settingsRef.current.language === 'id' ? `Tersimpan offline: ${song.title}` : `Saved offline: ${song.title}`);
+      } else if (item.error) {
+        showToast(item.error);
+      }
+    },
+    [refreshDownloads, showToast]
+  );
+
+  const deleteDownload = useCallback(
+    async (songId: string) => {
+      await window.auva?.deleteDownload(songId);
+      await refreshDownloads();
+    },
+    [refreshDownloads]
+  );
+
+  const refreshLibrary = useCallback(async () => {
+    if (!window.auva) return;
+    const ov = await window.auva.getLibraryOverview();
+    setLikedSongs(ov.liked);
+    setPlaylists(ov.playlists);
+    setLocalSongs(ov.local);
+    setAllSongs(ov.allSongs);
+    setRecentSearches(ov.recentSearches);
+  }, []);
+
+  const refreshStats = useCallback(async () => {
+    if (!window.auva) return;
+    const st = await window.auva.getStats();
+    setStats(st);
+  }, []);
+
+  const refreshHome = useCallback(async () => {
+    if (!window.auva) return;
+    setHomeLoading(true);
+    try {
+      const feed = await window.auva.getHomeFeed('ID', settingsRef.current.language);
+      setHomeFeed(feed);
+    } finally {
+      setHomeLoading(false);
+    }
+  }, []);
+
+  const signInChromeOAuth = useCallback(async () => {
+    if (!window.auva) return;
+    setSigningInChrome(true);
+    try {
+      const res = await window.auva.signInChromeOAuth();
+      setYtAccount(res.account);
+      if (res.ok && res.account.signedIn) {
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Masuk lewat Chrome sebagai ${res.account.name || 'Akun Google'}`
+            : `Signed in via Chrome as ${res.account.name || 'Google Account'}`
+        );
+        refreshHome();
+      } else if (res.needsClientId) {
+        setSettingsSection('account');
+        setActiveTab('settings');
+        showToast(
+          settingsRef.current.language === 'id'
+            ? 'Isi Google OAuth Client ID di Pengaturan > Akun (atau pakai Jendela YT Music).'
+            : 'Configure Google OAuth Client ID in Settings > Account (or use YT Music window).'
+        );
+      } else if (res.error) {
+        showToast(res.error);
+      }
+    } finally {
+      setSigningInChrome(false);
+    }
+  }, [refreshHome, showToast]);
+
+  const checkForUpdates = useCallback(async () => {
+    if (!window.auva) return;
+    const st = await window.auva.checkForUpdates();
+    setUpdateState(st);
+    if (st.status === 'not-available') {
+      showToast(
+        settingsRef.current.language === 'id'
+          ? `AuvaDesk v${st.currentVersion} sudah versi terbaru.`
+          : `AuvaDesk v${st.currentVersion} is already up to date.`
+      );
+    } else if (st.status === 'dev-mode') {
+      showToast(
+        settingsRef.current.language === 'id'
+          ? 'Auto-update aktif otomatis pada installer hasil npm run dist.'
+          : 'Auto-update runs automatically in packaged npm run dist builds.'
+      );
+    } else if (st.status === 'error' && st.error) {
+      showToast(st.error);
+    }
+  }, [showToast]);
+
+  const downloadUpdate = useCallback(async () => {
+    if (!window.auva) return;
+    const st = await window.auva.downloadUpdate();
+    setUpdateState(st);
+  }, []);
+
+  const installUpdateNow = useCallback(async () => {
+    if (!window.auva) return;
+    await window.auva.installUpdateNow();
+  }, []);
+
+  const signInGoogle = useCallback(async () => {
+    if (!window.auva) return;
+    const info = await window.auva.signInGoogle();
+    setYtAccount(info);
+    if (info.signedIn) {
+      showToast(
+        settingsRef.current.language === 'id'
+          ? `Masuk sebagai ${info.name || 'YouTube Music'}`
+          : `Signed in as ${info.name || 'YouTube Music'}`
+      );
+      refreshHome();
+    }
+  }, [refreshHome, showToast]);
+
+  const signOutGoogle = useCallback(async () => {
+    if (!window.auva) return;
+    const info = await window.auva.signOutGoogle();
+    setYtAccount(info);
+    showToast(settingsRef.current.language === 'id' ? 'Keluar dari akun YouTube Music.' : 'Signed out of YouTube Music.');
+    refreshHome();
+  }, [refreshHome, showToast]);
+
+  const syncYtLibrary = useCallback(async () => {
+    if (!window.auva) return;
+    setSyncingYt(true);
+    try {
+      const res = await window.auva.syncYtLibrary();
+      if (res.ok) {
+        await refreshLibrary();
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Sinkron selesai: ${res.likedAdded} lagu disukai & ${res.playlistsAdded} playlist baru.`
+            : `Synced ${res.likedAdded} liked songs & ${res.playlistsAdded} new playlists.`
+        );
+      } else {
+        showToast(res.error || 'Gagal menyinkronkan pustaka.');
+      }
+    } finally {
+      setSyncingYt(false);
+    }
+  }, [refreshLibrary, showToast]);
+
+  const toggleDesktopIsland = useCallback(async () => {
+    if (!window.auva) return;
+    const open = await window.auva.toggleDesktopIsland();
+    setIslandOpen(open);
+  }, []);
+
+  const saveRoutines = useCallback(async (rules: RoutineRule[]) => {
+    if (!window.auva) return;
+    const saved = await window.auva.saveRoutines(rules);
+    setRoutines(saved);
+  }, []);
+
+  const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
+    const next = window.auva
+      ? await window.auva.updateSettings(patch)
+      : { ...settingsRef.current, ...patch, eq: patch.eq ? { ...settingsRef.current.eq, ...patch.eq } : settingsRef.current.eq };
+    setSettings(next);
+    audioDsp.applyEq(next.eq);
+  }, []);
+
+  // Apply theme, accent, typography, display scale, reduced motion to :root
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = settings.themeMode;
+    root.dataset.accent = settings.accentPreset;
+    root.dataset.reducedMotion = settings.smoothMotion ? 'false' : 'true';
+    root.lang = settings.language;
+    root.style.setProperty('--font-sans', `'${settings.fontFamily}', 'Plus Jakarta Sans', system-ui, sans-serif`);
+    root.style.fontSize = `${Math.round(14 * settings.displayScale)}px`;
+  }, [settings.themeMode, settings.accentPreset, settings.fontFamily, settings.displayScale, settings.smoothMotion, settings.language]);
+
+  // Dynamic cover-reactive accent color (MaterialKolor-style)
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!settings.followCoverColor || !currentSong?.thumbnailUrl) {
+      root.style.removeProperty('--accent');
+      root.style.removeProperty('--accent-text');
+      root.style.removeProperty('--accent-soft');
+      root.style.removeProperty('--glow-rgb');
+      return;
+    }
+    let cancelled = false;
+    extractCoverPalette(currentSong.thumbnailUrl).then((pal) => {
+      if (cancelled || !pal) return;
+      root.style.setProperty('--accent', settings.themeMode === 'light' ? pal.accentLightText : pal.accentHex);
+      root.style.setProperty('--accent-text', settings.themeMode === 'light' ? pal.accentLightText : pal.accentDarkText);
+      root.style.setProperty('--accent-soft', `rgba(${pal.glowRgb}, ${settings.themeMode === 'light' ? '0.13' : '0.18'})`);
+      root.style.setProperty('--glow-rgb', pal.glowRgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSong?.thumbnailUrl, settings.followCoverColor, settings.themeMode]);
+
+  // Flush played time to SQLite play_event
+  const flushPlayEvent = useCallback(async () => {
+    const song = currentSongRef.current;
+    const ms = playedMsAccRef.current;
+    playedMsAccRef.current = 0;
+    lastTickRef.current = null;
+    if (song && ms >= 5000 && window.auva) {
+      await window.auva.recordPlayEvent(song, ms);
+      refreshStats();
+    }
+  }, [refreshStats]);
+
+  // Fetch lyrics + romanization for a song
+  const refreshLyrics = useCallback(async (song?: Song | null) => {
+    const target = song ?? currentSongRef.current;
+    if (!target || !window.auva) {
+      setLyrics(null);
+      setRomanizedLines([]);
+      setTranslatedLines([]);
+      return;
+    }
+    setLyricsLoading(true);
+    setTranslatedLines([]);
+    try {
+      const rec = await window.auva.getLyrics(target);
+      setLyrics(rec);
+      if (rec) {
+        const rawLines = rec.synced.length > 0 ? rec.synced.map((l) => l.text) : (rec.plain ?? '').split('\n');
+        const rom = await window.auva.romanizeLines(rawLines);
+        setRomanizedLines(rom);
+      } else {
+        setRomanizedLines([]);
+      }
+    } finally {
+      setLyricsLoading(false);
+    }
+  }, []);
+
+  const adjustLyricsShift = useCallback(async (deltaMs: number) => {
+    setLyrics((prev) => {
+      if (!prev) return prev;
+      const nextShift = Math.max(-5000, Math.min(5000, prev.timingShiftMs + deltaMs));
+      window.auva?.saveLyricsShift(prev.songId, nextShift);
+      return { ...prev, timingShiftMs: nextShift };
+    });
+  }, []);
+
+  const runLyricsTranslation = useCallback(async () => {
+    if (!lyrics || !window.auva) return;
+    const rawLines = lyrics.synced.length > 0 ? lyrics.synced.map((l) => l.text) : (lyrics.plain ?? '').split('\n');
+    if (rawLines.length === 0) return;
+    setTranslating(true);
+    try {
+      const s = settingsRef.current;
+      const res = await window.auva.translateLyrics(rawLines, {
+        provider: s.translationProvider,
+        targetLang: s.translationTargetLang,
+        apiKey: s.translationApiKey,
+        model: s.translationModel,
+        endpoint: s.translationEndpoint,
+      });
+      if (res.ok) {
+        setTranslatedLines(res.lines);
+      } else {
+        showToast(res.error || 'Gagal menerjemahkan lirik.');
+      }
+    } finally {
+      setTranslating(false);
+    }
+  }, [lyrics, showToast]);
+
+  const loadAndPlaySong = useCallback(
+    async (song: Song) => {
+      await flushPlayEvent();
+      setCurrentSong(song);
+      setStreamError(null);
+      setIsLoadingStream(true);
+      setCurrentTime(0);
+      setDuration(song.durationSec ?? 0);
+      refreshLyrics(song);
+      window.auva?.upsertSong(song);
+
+      try {
+        const info = await window.auva.resolveStream(song.id, settingsRef.current.audioQuality);
+        if (info.error || !info.url) {
+          setStreamError(info.error || 'Stream unavailable');
+          setStreamInfo(null);
+          setIsPlaying(false);
+          return;
+        }
+        setStreamInfo(info);
+        if (info.durationSec) setDuration(info.durationSec);
+
+        const audio = audioRef.current;
+        if (!audio) return;
+        audioDsp.attach(audio);
+        await audioDsp.resume();
+        audioDsp.setLoudnessDb(info.loudnessDb);
+        audioDsp.applyEq(settingsRef.current.eq, info.loudnessDb);
+
+        audio.src = info.url;
+        audio.load();
+        if (settingsRef.current.crossfadeSec > 0) {
+          audioDsp.triggerFadeIn(settingsRef.current.crossfadeSec);
+        } else {
+          audioDsp.setFadeFactor(1);
+        }
+        await audio.play();
+        setIsPlaying(true);
+        lastTickRef.current = Date.now();
+        refreshLibrary();
+      } catch (err) {
+        setStreamError(err instanceof Error ? err.message : 'Playback error');
+        setIsPlaying(false);
+      } finally {
+        setIsLoadingStream(false);
+      }
+    },
+    [flushPlayEvent, refreshLibrary, refreshLyrics]
+  );
+
+  const playSong = useCallback(
+    async (song: Song, newQueue?: Song[]) => {
+      if (newQueue && newQueue.length > 0) {
+        setQueue(newQueue);
+        const idx = newQueue.findIndex((s) => s.id === song.id);
+        setQueueIndex(idx >= 0 ? idx : 0);
+      } else {
+        const existingIdx = queueRef.current.findIndex((s) => s.id === song.id);
+        if (existingIdx >= 0) {
+          setQueueIndex(existingIdx);
+        } else {
+          const nextQ = [...queueRef.current, song];
+          setQueue(nextQ);
+          setQueueIndex(nextQ.length - 1);
+        }
+      }
+      await loadAndPlaySong(song);
+    },
+    [loadAndPlaySong]
+  );
+
+  const playNext = useCallback(async () => {
+    const q = queueRef.current;
+    const idx = queueIndexRef.current;
+    if (q.length === 0) return;
+
+    if (repeatRef.current === 'one' && currentSongRef.current) {
+      if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+        await audioRef.current.play().catch(() => {});
+      }
+      return;
+    }
+
+    let nextIdx = idx + 1;
+    if (shuffleRef.current && q.length > 1) {
+      do {
+        nextIdx = Math.floor(Math.random() * q.length);
+      } while (nextIdx === idx);
+    } else if (nextIdx >= q.length) {
+      if (repeatRef.current === 'all') {
+        nextIdx = 0;
+      } else {
+        // Auto-fetch radio tracks when queue reaches end
+        const cur = currentSongRef.current;
+        if (cur && cur.source === 'ytmusic' && window.auva) {
+          const radio = await window.auva.getRadioTracks(cur.id);
+          if (radio.length > 0) {
+            const expanded = [...q, ...radio];
+            setQueue(expanded);
+            setQueueIndex(q.length);
+            await loadAndPlaySong(radio[0]);
+            return;
+          }
+        }
+        setIsPlaying(false);
+        return;
+      }
+    }
+
+    setQueueIndex(nextIdx);
+    await loadAndPlaySong(q[nextIdx]);
+  }, [loadAndPlaySong]);
+
+  const playPrev = useCallback(async () => {
+    if (audioRef.current && audioRef.current.currentTime > 4) {
+      audioRef.current.currentTime = 0;
+      return;
+    }
+    const q = queueRef.current;
+    const idx = queueIndexRef.current;
+    if (q.length === 0) return;
+    const prevIdx = idx > 0 ? idx - 1 : repeatRef.current === 'all' ? q.length - 1 : 0;
+    setQueueIndex(prevIdx);
+    await loadAndPlaySong(q[prevIdx]);
+  }, [loadAndPlaySong]);
+
+  const togglePlay = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || !currentSongRef.current) return;
+    if (audio.paused) {
+      await audioDsp.resume();
+      await audio.play().catch(() => {});
+      setIsPlaying(true);
+      lastTickRef.current = Date.now();
+    } else {
+      audio.pause();
+      setIsPlaying(false);
+      await flushPlayEvent();
+    }
+  }, [flushPlayEvent]);
+
+  const seekTo = useCallback((sec: number) => {
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(sec)) return;
+    audio.currentTime = Math.max(0, Math.min(audio.duration || sec, sec));
+    setCurrentTime(audio.currentTime);
+  }, []);
+
+  const setVolumePct = useCallback((pct: number) => {
+    const v = Math.max(0, Math.min(100, Math.round(pct)));
+    setVolume(v);
+    if (v > 0) setMuted(false);
+    audioDsp.setVolume(v / 100);
+    if (audioRef.current) audioRef.current.volume = 1;
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      audioDsp.setVolume(next ? 0 : volume / 100);
+      return next;
+    });
+  }, [volume]);
+
+  const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
+  const cycleRepeat = useCallback(() => {
+    setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
+  }, []);
+
+  const addToQueue = useCallback(
+    (song: Song) => {
+      setQueue((prev) => [...prev, song]);
+      showToast(settingsRef.current.language === 'id' ? `Ditambahkan ke antrean: ${song.title}` : `Added to queue: ${song.title}`);
+    },
+    [showToast]
+  );
+
+  const removeFromQueue = useCallback((index: number) => {
+    setQueue((prev) => prev.filter((_, i) => i !== index));
+    setQueueIndex((cur) => (index < cur ? cur - 1 : cur));
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    const cur = currentSongRef.current;
+    if (cur) {
+      setQueue([cur]);
+      setQueueIndex(0);
+    } else {
+      setQueue([]);
+      setQueueIndex(-1);
+    }
+  }, []);
+
+  const startRadioFor = useCallback(
+    async (song: Song) => {
+      showToast(settingsRef.current.language === 'id' ? 'Menyiapkan radio lagu serupa...' : 'Starting song radio...');
+      const radio = await window.auva.getRadioTracks(song.id);
+      const list = [song, ...radio];
+      await playSong(song, list);
+    },
+    [playSong, showToast]
+  );
+
+  const toggleLike = useCallback(
+    async (song: Song) => {
+      const res = await window.auva.toggleLikeSong(song);
+      await refreshLibrary();
+      showToast(
+        res.liked
+          ? settingsRef.current.language === 'id'
+            ? `Disukai: ${song.title}`
+            : `Liked: ${song.title}`
+          : settingsRef.current.language === 'id'
+            ? `Dihapus dari Disukai: ${song.title}`
+            : `Removed from Liked: ${song.title}`
+      );
+    },
+    [refreshLibrary, showToast]
+  );
+
+  const setSleepTimerMinutes = useCallback((minutes: number | 'end' | null) => {
+    if (minutes === null) {
+      setSleepRemainingSec(null);
+      setSleepEndOfTrack(false);
+    } else if (minutes === 'end') {
+      setSleepRemainingSec(null);
+      setSleepEndOfTrack(true);
+    } else {
+      setSleepEndOfTrack(false);
+      setSleepRemainingSec(minutes * 60);
+    }
+  }, []);
+
+  const retryStream = useCallback(async () => {
+    if (currentSongRef.current) {
+      await loadAndPlaySong(currentSongRef.current);
+    }
+  }, [loadAndPlaySong]);
+
+  // Tanya Auva on-device ONNX intent execution
+  const askAndRunTanya = useCallback(
+    async (query: string): Promise<TanyaResult> => {
+      const res = await window.auva.askTanya(query, settingsRef.current.language);
+      setLastTanya(res);
+
+      const { type, payload } = res.action;
+      const low = query.toLowerCase();
+      if (/(poster|kartu lagu|video lagu|studio kreatif)/i.test(low)) {
+        setActiveTab('studio');
+      } else if (/(chord|kord|kunci gitar)/i.test(low)) {
+        setRightPanel('chords');
+      } else if (/(dengar bersama|titik temu|tebak lagu)/i.test(low)) {
+        setActiveTab('social');
+      } else if (/(kabar rilis|rilis baru)/i.test(low)) {
+        setActiveTab('rilis');
+      } else if (/(rutinitas|musik pagi|alarm)/i.test(low)) {
+        setActiveTab('routines');
+      } else if (/(island|pulau)/i.test(low)) {
+        await toggleDesktopIsland();
+      } else if (type === 'play_query' && payload?.query) {
+        const qStr = String(payload.query);
+        if (payload.searchOnly) {
+          setPendingSearchQuery(qStr);
+          setActiveTab('search');
+        } else {
+          const sr = await window.auva.searchMusic(qStr);
+          if (sr.songs.length > 0) {
+            await playSong(sr.songs[0], sr.songs.slice(0, 15));
+          } else {
+            const localMatch = localSongs.find((s) =>
+              `${s.title} ${s.artistNames}`.toLowerCase().includes(qStr.toLowerCase())
+            );
+            if (localMatch) await playSong(localMatch, localSongs);
+          }
+        }
+      } else if (type === 'control' && payload?.command) {
+        const cmd = String(payload.command);
+        if (cmd === 'pause') {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+        } else if (cmd === 'play') {
+          if (audioRef.current && currentSongRef.current) {
+            await audioDsp.resume();
+            await audioRef.current.play();
+            setIsPlaying(true);
+          }
+        } else if (cmd === 'toggle') await togglePlay();
+        else if (cmd === 'next') await playNext();
+        else if (cmd === 'prev') await playPrev();
+        else if (cmd === 'shuffle') toggleShuffle();
+        else if (cmd === 'repeat') cycleRepeat();
+      } else if (type === 'set_volume' && payload) {
+        if (typeof payload.volume === 'number') setVolumePct(payload.volume);
+        else if (typeof payload.delta === 'number') setVolumePct(volume + payload.delta);
+      } else if (type === 'apply_setting' && payload) {
+        const patch: Partial<AppSettings> = {};
+        if (payload.themeMode) patch.themeMode = payload.themeMode as AppSettings['themeMode'];
+        if (payload.language) patch.language = payload.language as AppSettings['language'];
+        if (typeof payload.coverGlow === 'boolean') patch.coverGlow = payload.coverGlow;
+        if (typeof payload.followCoverColor === 'boolean') patch.followCoverColor = payload.followCoverColor;
+        if (payload.romanizeMode) patch.romanizeMode = payload.romanizeMode as AppSettings['romanizeMode'];
+        if (typeof payload.enableEq === 'boolean') {
+          patch.eq = { ...settingsRef.current.eq, enabled: payload.enableEq };
+        }
+        await updateSettings(patch);
+      } else if (type === 'navigate' && payload) {
+        if (payload.tab) setActiveTab(payload.tab as NavTab);
+        if (payload.overlay) setOverlay(payload.overlay as StageOverlay);
+      } else if (type === 'open_setting') {
+        const page = String(payload?.page ?? 'general');
+        if (page.includes('look')) setSettingsSection('look');
+        else if (page.includes('sound') || page.includes('sleep') || page.includes('wake')) setSettingsSection('sound');
+        else if (page.includes('lyric')) setSettingsSection('lyrics');
+        else if (page.includes('data')) setSettingsSection('data');
+        else if (page.includes('about')) setSettingsSection('about');
+        else setSettingsSection('general');
+        setActiveTab('settings');
+      } else if (type === 'open_lyrics') {
+        setRightPanel('lyrics');
+      } else if (type === 'sync_lyrics') {
+        setRightPanel('lyrics');
+        if (typeof payload?.deltaMs === 'number') await adjustLyricsShift(payload.deltaMs);
+      } else if (type === 'create_playlist' && payload?.title) {
+        await window.auva.createPlaylist(String(payload.title));
+        await refreshLibrary();
+        setActiveTab('library');
+      } else if (type === 'save_current' && currentSongRef.current) {
+        await toggleLike(currentSongRef.current);
+      }
+
+      return res;
+    },
+    [
+      adjustLyricsShift,
+      cycleRepeat,
+      localSongs,
+      playNext,
+      playPrev,
+      playSong,
+      refreshLibrary,
+      setVolumePct,
+      toggleDesktopIsland,
+      toggleLike,
+      togglePlay,
+      toggleShuffle,
+      updateSettings,
+      volume,
+    ]
+  );
+
+  // Audio element initialization & event wiring
+  useEffect(() => {
+    const audio = new Audio();
+    audio.crossOrigin = 'anonymous';
+    audio.preload = 'auto';
+    audioRef.current = audio;
+
+    const onTimeUpdate = () => {
+      setCurrentTime(audio.currentTime || 0);
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration);
+        // Smooth crossfade fade-out approaching track end
+        const cf = settingsRef.current.crossfadeSec;
+        if (cf > 0 && audio.duration - audio.currentTime <= cf) {
+          const factor = Math.max(0.05, (audio.duration - audio.currentTime) / cf);
+          audioDsp.setFadeFactor(factor);
+        }
+      }
+      if (!audio.paused && lastTickRef.current) {
+        const now = Date.now();
+        const delta = now - lastTickRef.current;
+        if (delta > 0 && delta < 5000) playedMsAccRef.current += delta;
+        lastTickRef.current = now;
+      }
+    };
+
+    const onEnded = async () => {
+      await flushPlayEvent();
+      if (sleepEndRef.current) {
+        setSleepEndOfTrack(false);
+        setIsPlaying(false);
+        showToast(settingsRef.current.language === 'id' ? 'Timer tidur: berhenti di akhir lagu.' : 'Sleep timer: stopped at end of song.');
+        return;
+      }
+      await playNext();
+    };
+
+    const onPause = () => {
+      setIsPlaying(false);
+      lastTickRef.current = null;
+    };
+
+    const onPlay = () => {
+      setIsPlaying(true);
+      lastTickRef.current = Date.now();
+    };
+
+    let recoveryTriedForSongId: string | null = null;
+    const onError = async () => {
+      const song = currentSongRef.current;
+      const resumeAt = audio.currentTime || 0;
+      // One-shot seamless recovery if a fast-start stream switched itag mid-track
+      if (song && song.source === 'ytmusic' && resumeAt > 2 && recoveryTriedForSongId !== song.id && window.auva) {
+        recoveryTriedForSongId = song.id;
+        try {
+          const info = await window.auva.resolveStream(song.id, settingsRef.current.audioQuality);
+          if (!info.error && info.url) {
+            setStreamInfo(info);
+            audio.src = info.url;
+            audio.load();
+            await new Promise<void>((resolve) => {
+              const onMeta = () => {
+                audio.removeEventListener('loadedmetadata', onMeta);
+                resolve();
+              };
+              audio.addEventListener('loadedmetadata', onMeta, { once: true });
+              setTimeout(resolve, 4000);
+            });
+            audio.currentTime = Math.min(resumeAt, (audio.duration || resumeAt) - 0.5);
+            await audio.play();
+            setIsPlaying(true);
+            return;
+          }
+        } catch {
+          // Fall through to normal error banner
+        }
+      }
+      setIsPlaying(false);
+      setStreamError(settingsRef.current.language === 'id' ? 'Gagal memutar media ini. Coba ulangi.' : 'Playback failed. Please retry.');
+    };
+
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('ended', onEnded);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('error', onError);
+
+    return () => {
+      audio.pause();
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('error', onError);
+    };
+  }, [flushPlayEvent, playNext, showToast]);
+
+  // Sleep timer countdown tick
+  useEffect(() => {
+    if (sleepRemainingSec === null) return;
+    const id = window.setInterval(() => {
+      setSleepRemainingSec((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+          showToast(settingsRef.current.language === 'id' ? 'Timer tidur selesai. Musik dijeda.' : 'Sleep timer finished. Playback paused.');
+          return null;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepRemainingSec !== null, showToast]);
+
+  // Global keyboard shortcuts (R-32)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (playlistPickerSong) setPlaylistPickerSong(null);
+        else if (overlay !== 'none') setOverlay('none');
+        else if (rightPanel !== 'closed') setRightPanel('closed');
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveTab('search');
+        setRightPanel('tanya');
+        return;
+      }
+
+      if (isTyping) return;
+
+      if (e.code === 'Space' && currentSongRef.current) {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.key.toLowerCase() === 'l') {
+        setRightPanel((p) => (p === 'lyrics' ? 'closed' : 'lyrics'));
+      } else if (e.key.toLowerCase() === 'q') {
+        setRightPanel((p) => (p === 'queue' ? 'closed' : 'queue'));
+      } else if (e.key.toLowerCase() === 'm') {
+        toggleMute();
+      } else if (e.key === 'ArrowRight' && audioRef.current) {
+        seekTo((audioRef.current.currentTime || 0) + 5);
+      } else if (e.key === 'ArrowLeft' && audioRef.current) {
+        seekTo((audioRef.current.currentTime || 0) - 5);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [overlay, playlistPickerSong, rightPanel, seekTo, toggleMute, togglePlay]);
+
+  // Prefetch next queued track's full pot stream so track transitions are instant and never hit 1 MiB cap
+  useEffect(() => {
+    const nextSong = queue[queueIndex + 1];
+    if (!nextSong || nextSong.source !== 'ytmusic' || !isPlaying) return;
+    if (prefetchedIdRef.current === nextSong.id) return;
+    if (duration > 0 && currentTime / duration > 0.35) {
+      prefetchedIdRef.current = nextSong.id;
+      window.auva?.prefetchTrack(nextSong.id);
+    }
+  }, [currentTime, duration, isPlaying, queue, queueIndex]);
+
+  // Sync Desktop Island mini-window with current playback state
+  useEffect(() => {
+    if (!islandOpen || !window.auva) return;
+    const accentHex = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#d97736';
+    window.auva.updateDesktopIsland({
+      title: currentSong?.title || 'AuvaDesk',
+      artist: currentSong?.artistNames || '',
+      thumbnailUrl: currentSong?.thumbnailUrl || null,
+      isPlaying,
+      progress: duration > 0 ? Math.min(1, currentTime / duration) : 0,
+      accentHex,
+    });
+  }, [islandOpen, currentSong, isPlaying, Math.floor(currentTime), duration, settings.accentPreset]);
+
+  // Broadcast playback to LAN Dengar Bersama guests when hosting
+  useEffect(() => {
+    if (liveState.role !== 'host' || !window.auva) return;
+    window.auva.updateLivePlayback(currentSong, isPlaying, currentTime);
+  }, [liveState.role, currentSong?.id, isPlaying, Math.floor(currentTime / 3)]);
+
+  // Follow host playback when joined as guest in Dengar Bersama
+  useEffect(() => {
+    if (liveState.role !== 'guest' || !liveState.currentSong) return;
+    if (liveState.updatedAt <= lastGuestSyncRef.current) return;
+    lastGuestSyncRef.current = liveState.updatedAt;
+    const hostSong = liveState.currentSong;
+    if (currentSongRef.current?.id !== hostSong.id) {
+      playSong(hostSong);
+    } else if (audioRef.current) {
+      const drift = Math.abs((audioRef.current.currentTime || 0) - liveState.positionSec);
+      if (drift > 3.5) seekTo(liveState.positionSec);
+      if (liveState.isPlaying && audioRef.current.paused) {
+        audioRef.current.play().catch(() => {});
+      } else if (!liveState.isPlaying && !audioRef.current.paused) {
+        audioRef.current.pause();
+      }
+    }
+  }, [liveState, playSong, seekTo]);
+
+  // Execute scheduled Routines & Morning Music alarms while AuvaDesk is running
+  useEffect(() => {
+    if (routines.length === 0) return;
+    const check = () => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const todayKey = now.toISOString().slice(0, 10);
+      let mutated = false;
+      const updated = routines.map((rule) => {
+        if (!rule.enabled || rule.trigger !== 'time' || rule.timeHHMM !== hhmm || rule.lastRunDay === todayKey) {
+          return rule;
+        }
+        mutated = true;
+        setVolumePct(rule.volumePct);
+        if (rule.action === 'play_liked' && likedSongs[0]) {
+          playSong(likedSongs[0], likedSongs);
+        } else if (rule.action === 'play_playlist' && rule.targetId) {
+          window.auva?.getPlaylistSongs(rule.targetId).then((songs) => {
+            if (songs[0]) playSong(songs[0], songs);
+          });
+        } else if (rule.action === 'play_query' && rule.targetId) {
+          window.auva?.searchMusic(rule.targetId).then((sr) => {
+            if (sr.songs[0]) playSong(sr.songs[0], sr.songs);
+          });
+        }
+        showToast(`Rutinitas dijalankan: ${rule.name}`);
+        return { ...rule, lastRunDay: todayKey };
+      });
+      if (mutated) saveRoutines(updated);
+    };
+    const id = window.setInterval(check, 15000);
+    return () => window.clearInterval(id);
+  }, [routines, likedSongs, playSong, saveRoutines, setVolumePct, showToast]);
+
+  // Initial load & IPC subscriptions from Electron main process
+  useEffect(() => {
+    if (!window.auva) {
+      setHomeLoading(false);
+      return;
+    }
+    const offAuth = window.auva.onYtAccountChanged(setYtAccount);
+    const offUpdate = window.auva.onUpdateStateChanged(setUpdateState);
+    const offDl = window.auva.onDownloadProgress((item) => {
+      setDownloads((prev) => {
+        const filtered = prev.filter((x) => x.songId !== item.songId);
+        return [item, ...filtered];
+      });
+    });
+    const offLive = window.auva.onLiveStateChanged(setLiveState);
+    const offIsland = window.auva.onIslandCommand((cmd) => {
+      if (cmd === 'toggle') togglePlay();
+      else if (cmd === 'next') playNext();
+      else if (cmd === 'prev') playPrev();
+    });
+    const offStreamUpgraded = window.auva.onStreamUpgraded(async (songId) => {
+      const audio = audioRef.current;
+      const cur = currentSongRef.current;
+      if (!audio || !cur || cur.id !== songId || cur.source !== 'ytmusic') return;
+      const resumeAt = audio.currentTime || 0;
+      const wasPlaying = !audio.paused;
+      try {
+        const info = await window.auva.resolveStream(songId, settingsRef.current.audioQuality);
+        if (!info.error && info.url && currentSongRef.current?.id === songId) {
+          setStreamInfo(info);
+          audio.src = info.url;
+          audio.load();
+          await new Promise<void>((resolve) => {
+            const onMeta = () => {
+              audio.removeEventListener('loadedmetadata', onMeta);
+              resolve();
+            };
+            audio.addEventListener('loadedmetadata', onMeta, { once: true });
+            setTimeout(resolve, 4000);
+          });
+          if (resumeAt > 0.5) {
+            audio.currentTime = Math.min(resumeAt, (audio.duration || resumeAt) - 0.5);
+          }
+          if (wasPlaying) {
+            await audio.play().catch(() => {});
+            setIsPlaying(true);
+          }
+        }
+      } catch {
+        // Keep playing gracefully
+      }
+    });
+
+    (async () => {
+      const [loaded, acct, rts, isOpen, upd] = await Promise.all([
+        window.auva.getSettings(),
+        window.auva.getYtAccount(),
+        window.auva.getRoutines(),
+        window.auva.isDesktopIslandOpen(),
+        window.auva.getUpdateState(),
+      ]);
+      setSettings(loaded);
+      setYtAccount(acct);
+      setRoutines(rts);
+      setIslandOpen(isOpen);
+      setUpdateState(upd);
+      audioDsp.applyEq(loaded.eq);
+      audioDsp.setVolume(0.85);
+      await Promise.all([refreshLibrary(), refreshStats(), refreshHome(), refreshDownloads()]);
+      const openRule = rts.find((r) => r.enabled && r.trigger === 'on_open');
+      if (openRule) {
+        setVolumePct(openRule.volumePct);
+        if (openRule.action === 'play_playlist' && openRule.targetId) {
+          window.auva.getPlaylistSongs(openRule.targetId).then((songs) => {
+            if (songs[0]) playSong(songs[0], songs);
+          });
+        } else if (openRule.action === 'play_query' && openRule.targetId) {
+          window.auva.searchMusic(openRule.targetId).then((sr) => {
+            if (sr.songs[0]) playSong(sr.songs[0], sr.songs);
+          });
+        } else if (openRule.action === 'play_liked') {
+          window.auva.getLibraryOverview().then((ov) => {
+            if (ov.liked[0]) playSong(ov.liked[0], ov.liked);
+          });
+        }
+      }
+    })();
+
+    return () => {
+      offAuth();
+      offUpdate();
+      offDl();
+      offLive();
+      offIsland();
+      offStreamUpgraded();
+    };
+  }, [playNext, playPrev, refreshDownloads, refreshHome, refreshLibrary, refreshStats, togglePlay]);
+
+  return (
+    <AppContext.Provider
+      value={{
+        settings,
+        updateSettings,
+        copy,
+        activeTab,
+        setActiveTab,
+        rightPanel,
+        setRightPanel,
+        overlay,
+        setOverlay,
+        settingsSection,
+        setSettingsSection,
+        homeFeed,
+        homeLoading,
+        refreshHome,
+        likedSongs,
+        likedSet,
+        playlists,
+        localSongs,
+        allSongs,
+        recentSearches,
+        refreshLibrary,
+        stats,
+        refreshStats,
+        currentSong,
+        streamInfo,
+        isPlaying,
+        isLoadingStream,
+        streamError,
+        currentTime,
+        duration,
+        volume,
+        muted,
+        shuffle,
+        repeat,
+        queue,
+        queueIndex,
+        sleepRemainingSec,
+        sleepEndOfTrack,
+        playSong,
+        togglePlay,
+        playNext,
+        playPrev,
+        seekTo,
+        setVolumePct,
+        toggleMute,
+        toggleShuffle,
+        cycleRepeat,
+        addToQueue,
+        removeFromQueue,
+        clearQueue,
+        startRadioFor,
+        toggleLike,
+        setSleepTimerMinutes,
+        retryStream,
+        lyrics,
+        lyricsLoading,
+        romanizedLines,
+        translatedLines,
+        translating,
+        refreshLyrics,
+        adjustLyricsShift,
+        runLyricsTranslation,
+        playlistPickerSong,
+        setPlaylistPickerSong,
+        lastTanya,
+        askAndRunTanya,
+        pendingSearchQuery,
+        setPendingSearchQuery,
+        toast,
+        showToast,
+        ytAccount,
+        signInChromeOAuth,
+        signingInChrome,
+        signInGoogle,
+        signOutGoogle,
+        syncYtLibrary,
+        syncingYt,
+        updateState,
+        checkForUpdates,
+        downloadUpdate,
+        installUpdateNow,
+        downloads,
+        downloadedSet,
+        downloadSong,
+        deleteDownload,
+        refreshDownloads,
+        liveState,
+        setLiveState,
+        islandOpen,
+        toggleDesktopIsland,
+        routines,
+        saveRoutines,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

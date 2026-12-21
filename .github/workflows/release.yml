@@ -1,0 +1,49 @@
+name: Build & Publish AuvaDesk (Windows Auto-Update)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Inject publish-config.json from repository secrets
+        shell: pwsh
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.AUVA_GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.AUVA_GOOGLE_CLIENT_SECRET }}
+          GH_OWNER: ${{ github.repository_owner }}
+          GH_REPO: ${{ github.event.repository.name }}
+        run: |
+          $cfg = @{
+            googleOAuthClientId     = "$env:GOOGLE_CLIENT_ID"
+            googleOAuthClientSecret = "$env:GOOGLE_CLIENT_SECRET"
+            githubOwner             = "$env:GH_OWNER"
+            githubRepo              = "$env:GH_REPO"
+          } | ConvertTo-Json
+          Set-Content -Path "resources/publish-config.json" -Value $cfg -Encoding UTF8
+
+      - name: Typecheck and build Windows installer + delta blockmap + latest.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm run typecheck
+          npm run dist:publish

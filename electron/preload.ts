@@ -1,0 +1,132 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { AuvaBridge } from '../shared/types';
+
+const api: AuvaBridge = {
+  windowControl: (action) => ipcRenderer.invoke('window:control', action),
+  isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onMaximizeChange: (cb) => {
+    const handler = (_e: unknown, val: boolean) => cb(val);
+    ipcRenderer.on('window:maximized', handler);
+    return () => ipcRenderer.removeListener('window:maximized', handler);
+  },
+
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
+
+  getHomeFeed: (country, lang) => ipcRenderer.invoke('music:home', country, lang),
+  searchMusic: (query) => ipcRenderer.invoke('music:search', query),
+  getSearchSuggestions: (query) => ipcRenderer.invoke('music:suggestions', query),
+  getRadioTracks: (songId) => ipcRenderer.invoke('music:radio', songId),
+  getCollectionTracks: (browseId) => ipcRenderer.invoke('music:collection', browseId),
+  resolveStream: (songId, quality) => ipcRenderer.invoke('music:stream', songId, quality),
+
+  getLyrics: (song) => ipcRenderer.invoke('lyrics:get', song),
+  saveLyricsShift: (songId, shiftMs) => ipcRenderer.invoke('lyrics:shift', songId, shiftMs),
+  translateLyrics: (lines, opts) => ipcRenderer.invoke('lyrics:translate', lines, opts),
+  romanizeLines: (lines) => ipcRenderer.invoke('lyrics:romanize', lines),
+
+  askTanya: (query, lang) => ipcRenderer.invoke('tanya:ask', query, lang),
+  getCatalogFeatures: (query) => ipcRenderer.invoke('tanya:catalog', query),
+
+  getLibraryOverview: () => ipcRenderer.invoke('library:overview'),
+  toggleLikeSong: (song) => ipcRenderer.invoke('library:toggleLike', song),
+  upsertSong: (song) => ipcRenderer.invoke('library:upsertSong', song),
+  createPlaylist: (title, songs) => ipcRenderer.invoke('library:createPlaylist', title, songs),
+  deletePlaylist: (playlistId) => ipcRenderer.invoke('library:deletePlaylist', playlistId),
+  renamePlaylist: (playlistId, title) => ipcRenderer.invoke('library:renamePlaylist', playlistId, title),
+  togglePinPlaylist: (playlistId) => ipcRenderer.invoke('library:togglePinPlaylist', playlistId),
+  getPlaylistSongs: (playlistId) => ipcRenderer.invoke('library:getPlaylistSongs', playlistId),
+  addSongToPlaylist: (playlistId, song) => ipcRenderer.invoke('library:addSongToPlaylist', playlistId, song),
+  removeSongFromPlaylist: (playlistId, songId) => ipcRenderer.invoke('library:removeSongFromPlaylist', playlistId, songId),
+
+  pickLocalFolder: () => ipcRenderer.invoke('local:pickFolder'),
+  scanLocalFolders: () => ipcRenderer.invoke('local:scanAll'),
+  removeLocalFolder: (folder) => ipcRenderer.invoke('local:removeFolder', folder),
+
+  recordPlayEvent: (song, playedMs) => ipcRenderer.invoke('stats:recordPlay', song, playedMs),
+  getStats: () => ipcRenderer.invoke('stats:get'),
+  clearHistory: () => ipcRenderer.invoke('stats:clearHistory'),
+  clearSearchHistory: () => ipcRenderer.invoke('stats:clearSearches'),
+
+  importFromLink: (url) => ipcRenderer.invoke('import:link', url),
+  exportBackup: () => ipcRenderer.invoke('backup:export'),
+  restoreBackup: () => ipcRenderer.invoke('backup:restore'),
+  importAutoEqFile: () => ipcRenderer.invoke('eq:importAutoEq'),
+
+  getLicenses: () => ipcRenderer.invoke('about:licenses'),
+  openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
+
+  getYtAccount: () => ipcRenderer.invoke('auth:getAccount'),
+  signInChromeOAuth: () => ipcRenderer.invoke('auth:signInChrome'),
+  signInGoogle: () => ipcRenderer.invoke('auth:signIn'),
+  signOutGoogle: () => ipcRenderer.invoke('auth:signOut'),
+  onYtAccountChanged: (cb) => {
+    const handler = (_e: unknown, info: Parameters<typeof cb>[0]) => cb(info);
+    ipcRenderer.on('auth:changed', handler);
+    return () => ipcRenderer.removeListener('auth:changed', handler);
+  },
+  syncYtLibrary: () => ipcRenderer.invoke('auth:syncLibrary'),
+  getPublishConfig: () => ipcRenderer.invoke('publish:getConfig'),
+  savePublishConfig: (cfg) => ipcRenderer.invoke('publish:saveConfig', cfg),
+
+  getUpdateState: () => ipcRenderer.invoke('updater:getState'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdateNow: () => ipcRenderer.invoke('updater:install'),
+  onUpdateStateChanged: (cb) => {
+    const handler = (_e: unknown, st: Parameters<typeof cb>[0]) => cb(st);
+    ipcRenderer.on('updater:state', handler);
+    return () => ipcRenderer.removeListener('updater:state', handler);
+  },
+
+  prefetchTrack: (songId) => ipcRenderer.invoke('music:prefetch', songId),
+  onStreamUpgraded: (cb) => {
+    const handler = (_ev: unknown, songId: string) => cb(songId);
+    ipcRenderer.on('music:streamUpgraded', handler);
+    return () => ipcRenderer.removeListener('music:streamUpgraded', handler);
+  },
+
+  listDownloads: () => ipcRenderer.invoke('downloads:list'),
+  downloadSong: (song) => ipcRenderer.invoke('downloads:start', song),
+  deleteDownload: (songId) => ipcRenderer.invoke('downloads:delete', songId),
+  deleteAllDownloads: () => ipcRenderer.invoke('downloads:deleteAll'),
+  onDownloadProgress: (cb) => {
+    const handler = (_e: unknown, item: Parameters<typeof cb>[0]) => cb(item);
+    ipcRenderer.on('downloads:progress', handler);
+    return () => ipcRenderer.removeListener('downloads:progress', handler);
+  },
+
+  getLiveState: () => ipcRenderer.invoke('live:state'),
+  hostLiveRoom: (hostName, song, isPlaying, pos) => ipcRenderer.invoke('live:host', hostName, song, isPlaying, pos),
+  joinLiveRoom: (url, guestName) => ipcRenderer.invoke('live:join', url, guestName),
+  leaveLiveRoom: () => ipcRenderer.invoke('live:leave'),
+  updateLivePlayback: (song, isPlaying, pos) => ipcRenderer.invoke('live:updatePlayback', song, isPlaying, pos),
+  sendLiveChat: (text) => ipcRenderer.invoke('live:chat', text),
+  onLiveStateChanged: (cb) => {
+    const handler = (_e: unknown, st: Parameters<typeof cb>[0]) => cb(st);
+    ipcRenderer.on('live:changed', handler);
+    return () => ipcRenderer.removeListener('live:changed', handler);
+  },
+
+  getNewReleases: () => ipcRenderer.invoke('music:newReleases'),
+
+  getRoutines: () => ipcRenderer.invoke('routines:get'),
+  saveRoutines: (rules) => ipcRenderer.invoke('routines:save', rules),
+  getTebakScores: () => ipcRenderer.invoke('tebak:getScores'),
+  saveTebakScore: (entry) => ipcRenderer.invoke('tebak:saveScore', entry),
+  getChordSheet: (songId) => ipcRenderer.invoke('chords:get', songId),
+  saveChordSheet: (sheet) => ipcRenderer.invoke('chords:save', sheet),
+
+  toggleDesktopIsland: () => ipcRenderer.invoke('island:toggle'),
+  isDesktopIslandOpen: () => ipcRenderer.invoke('island:isOpen'),
+  updateDesktopIsland: (payload) => ipcRenderer.invoke('island:update', payload),
+  onIslandCommand: (cb) => {
+    const handler = (_e: unknown, cmd: Parameters<typeof cb>[0]) => cb(cmd);
+    ipcRenderer.on('island:command', handler);
+    return () => ipcRenderer.removeListener('island:command', handler);
+  },
+
+  saveExportFile: (opts) => ipcRenderer.invoke('export:saveFile', opts),
+};
+
+contextBridge.exposeInMainWorld('auva', api);

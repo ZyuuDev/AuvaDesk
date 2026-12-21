@@ -1,0 +1,104 @@
+:root {
+  --font-display: 'Bricolage Grotesque', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Red Hat Mono', ui-monospace, monospace;
+
+  /* Squircle radius hierarchy (R-11 intentional variation) */
+  --radius-card: 16px;
+  --radius-art: 12px;
+  --radius-ctrl: 10px;
+  --radius-sm: 7px;
+  --radius-pill: 999px;
+
+  /* Motion (DIAL MOTION 2) */
+  --ease-snappy: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 150ms;
+  --dur-med: 220ms;
+
+  /* Default Dark Theme */
+  --bg: #0f0f12;
+  --bg-recessed: #0a0a0c;
+  --surface: #17171b;
+  --surface-hover: #202026;
+  --surface-active: #27272f;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --ink: #f4f4f6;
+  --ink-muted: #a6a6b2;
+  --ink-subtle: #8c8c99;
+  --player-glass: rgba(18, 18, 22, 0.82);
+  --shadow-float: 0 18px 44px rgba(0, 0, 0, 0.45);
+  --danger: #e25563;
+
+  /* Default Senja accent */
+  --accent: #d97736;
+  --accent-text: #f09a5e;
+  --accent-soft: rgba(217, 119, 54, 0.16);
+  --on-accent: #111113;
+  --glow-rgb: 217, 119, 54;
+}
+
+:root[data-theme='black'] {
+  --bg: #000000;
+  --bg-recessed: #000000;
+  --surface: #0d0d10;
+  --surface-hover: #16161b;
+  --surface-active: #1e1e24;
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --player-glass: rgba(6, 6, 8, 0.86);
+}
+
+:root[data-theme='light'] {
+  --bg: #f6f4f0;
+  --bg-recessed: #ece8e1;
+  --surface: #ffffff;
+  --surface-hover: #f3efe9;
+  --surface-active: #e7e2d9;
+  --border: rgba(24, 24, 27, 0.09);
+  --border-strong: rgba(24, 24, 27, 0.18);
+  --ink: #18181b;
+  --ink-muted: #52504c;
+  --ink-subtle: #66635e;
+  --player-glass: rgba(250, 248, 244, 0.86);
+  --shadow-float: 0 14px 36px rgba(24, 24, 27, 0.14);
+  --danger: #bf2a3b;
+  --on-accent: #ffffff;
+}
+
+/* Accent presets for AuvaDesk themes */
+:root[data-accent='senja'] { --accent: #d97736; --accent-text: #f09a5e; --accent-soft: rgba(217, 119, 54, 0.16); --glow-rgb: 217, 119, 54; }
+:root[data-theme='light'][data-accent='senja'] { --accent: #b5581c; --accent-text: #9e4a14; --accent-soft: rgba(181, 88, 28, 0.12); }
+
+:root[data-accent='matcha'] { --accent: #55966a; --accent-text: #7cc593; --accent-soft: rgba(85, 150, 106, 0.17); --glow-rgb: 85, 150, 106; }
+:root[data-theme='light'][data-accent='matcha'] { --accent: #336e46; --accent-text: #2a5d3a; --accent-soft: rgba(51, 110, 70, 0.12); }
+
+:root[data-accent='ocean'] { --accent: #318bad; --accent-text: #65bddc; --accent-soft: rgba(49, 139, 173, 0.18); --glow-rgb: 49, 139, 173; }
+:root[data-theme='light'][data-accent='ocean'] { --accent: #1d6682; --accent-text: #16556e; --accent-soft: rgba(29, 102, 130, 0.12); }
+
+:root[data-accent='sakura'] { --accent: #cf677d; --accent-text: #ee97a9; --accent-soft: rgba(207, 103, 125, 0.18); --glow-rgb: 207, 103, 125; }
+:root[data-theme='light'][data-accent='sakura'] { --accent: #a63d55; --accent-text: #913247; --accent-soft: rgba(166, 61, 85, 0.12); }
+
+:root[data-accent='kopi'] { --accent: #b07d56; --accent-text: #d6a985; --accent-soft: rgba(176, 125, 86, 0.18); --glow-rgb: 176, 125, 86; }
+:root[data-theme='light'][data-accent='kopi'] { --accent: #825634; --accent-text: #6f482a; --accent-soft: rgba(130, 86, 52, 0.12); }
+
+:root[data-accent='ruby'] { --accent: #cc4a59; --accent-text: #f0828f; --accent-soft: rgba(204, 74, 89, 0.18); --glow-rgb: 204, 74, 89; }
+:root[data-theme='light'][data-accent='ruby'] { --accent: #a62b3a; --accent-text: #8f2230; --accent-soft: rgba(166, 43, 58, 0.12); }
+
+:root[data-accent='gold'] { --accent: #c49a3d; --accent-text: #e3be6b; --accent-soft: rgba(196, 154, 61, 0.17); --glow-rgb: 196, 154, 61; }
+:root[data-theme='light'][data-accent='gold'] { --accent: #8c6a1b; --accent-text: #755813; --accent-soft: rgba(140, 106, 27, 0.12); }
+
+:root[data-accent='mono'] { --accent: #a1a1aa; --accent-text: #e4e4e7; --accent-soft: rgba(161, 161, 170, 0.16); --glow-rgb: 161, 161, 170; }
+:root[data-theme='light'][data-accent='mono'] { --accent: #3f3f46; --accent-text: #27272a; --accent-soft: rgba(63, 63, 70, 0.12); }
+
+:root[data-reduced-motion='true'] * {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

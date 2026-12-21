@@ -1,0 +1,68 @@
+{
+  "variant": "release",
+  "components": [
+    {
+      "id": "electron",
+      "name": "Electron",
+      "group": "Desktop Runtime",
+      "licence": "MIT",
+      "detail": "Cross-platform desktop application shell powered by Chromium and Node.js."
+    },
+    {
+      "id": "react",
+      "name": "React & React DOM",
+      "group": "User Interface",
+      "licence": "MIT",
+      "detail": "Declarative component library powering AuvaDesk's desktop renderer."
+    },
+    {
+      "id": "typescript",
+      "name": "TypeScript",
+      "group": "Language & Tooling",
+      "licence": "Apache-2.0",
+      "detail": "Typed JavaScript superset used across renderer, shared modules, and Electron main."
+    },
+    {
+      "id": "vite",
+      "name": "Vite & esbuild",
+      "group": "Build Tooling",
+      "licence": "MIT",
+      "detail": "Fast frontend bundler and Electron main/preload TypeScript compiler."
+    },
+    {
+      "id": "sqljs",
+      "name": "sql.js (SQLite WebAssembly)",
+      "group": "Local Storage",
+      "licence": "MIT",
+      "detail": "In-process SQLite engine for playlists, listening history, downloads, lyrics cache, and settings."
+    },
+    {
+      "id": "music-metadata",
+      "name": "music-metadata",
+      "group": "Audio Metadata",
+      "licence": "MIT",
+      "detail": "Audio tag and cover artwork parser for local MP3, FLAC, OGG, M4A, Opus, and WAV files."
+    },
+    {
+      "id": "electron-updater",
+      "name": "electron-updater & electron-builder",
+      "group": "Distribution & Auto-Update",
+      "licence": "MIT",
+      "detail": "Windows NSIS packaging and differential blockmap auto-updates via GitHub Releases."
+    },
+    {
+      "id": "web-audio-api",
+      "name": "Web Audio API DSP Engine",
+      "group": "Audio Processing",
+      "licence": "W3C Standard",
+      "detail": "10-band parametric equalizer, preamp, bass warmth, convolver reverb, loudness normalization, and 32-bar analyser."
+    },
+    {
+      "id": "google-fonts-ofl",
+      "name": "Bundled Open Font Library Typefaces",
+      "group": "Typography",
+      "licence": "SIL OFL 1.1",
+      "detail": "Plus Jakarta Sans, Bricolage Grotesque, Manrope, Onest, Hanken Grotesk, DM Sans, Sora, Lexend, Atkinson Hyperlegible Next, Fraunces, and Red Hat Mono."
+    }
+  ]
+}
