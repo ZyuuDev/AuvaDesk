@@ -21,16 +21,18 @@ AuvaDesk memakai standar resmi **Google OAuth 2.0 + PKCE (RFC 8252)** melalui br
    - Application type: **Desktop app**
    - Name: `AuvaDesk Windows`
 6. Salin **Client ID** (dan **Client Secret** jika diberikan oleh Google untuk tipe Desktop app).
-7. Masukkan ke `resources/publish-config.json` (atau ke **GitHub Repository Secrets** jika memakai GitHub Actions):
-   ```json
-   {
-     "googleOAuthClientId": "1234567890-xxxx.apps.googleusercontent.com",
-     "googleOAuthClientSecret": "GOCSPX-xxxx",
-     "githubOwner": "ZyuuDev",
-     "githubRepo": "AuvaDesk"
-   }
-   ```
-   Untuk uji coba lokal cepat sebelum build `.exe`, kamu juga bisa menempelkan Client ID langsung di aplikasi melalui **Pengaturan > Akun, Chrome & Update > Atur OAuth & Repo**.
+7. Simpan kredensial dengan aman:
+   - **Untuk rilis publik (wajib via GitHub Secrets)**: simpan ke **GitHub Repository Secrets** (`AUVA_GOOGLE_CLIENT_ID` dan `AUVA_GOOGLE_CLIENT_SECRET`). Workflow `.github/workflows/release.yml` akan otomatis menyuntikkannya ke `resources/publish-config.json` saat build installer `.exe`.
+   - **Untuk uji coba lokal (`npm start`)**: buat berkas `resources/publish-config.local.json` (sudah masuk `.gitignore` dan dikecualikan dari paket build) berisi:
+     ```json
+     {
+       "googleOAuthClientId": "1234567890-xxxx.apps.googleusercontent.com",
+       "googleOAuthClientSecret": "GOCSPX-xxxx",
+       "githubOwner": "ZyuuDev",
+       "githubRepo": "AuvaDesk"
+     }
+     ```
+   - **Penting**: jangan pernah menulis atau meng-commit `googleOAuthClientSecret` ke `resources/publish-config.json` pada repository publik.
 
 ---
 

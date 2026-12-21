@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { BrowserWindow, safeStorage, shell } from 'electron';
+import { BrowserWindow, net, safeStorage, shell } from 'electron';
 import type { ChromeSignInResult, Song, YtAccountInfo } from '../shared/types';
 import type { PublishConfigManager } from './publishConfig';
 
@@ -136,7 +136,7 @@ export class GoogleChromeOAuth {
       // Ignore cleanup error
     }
     if (token) {
-      fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+      net.fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
         method: 'POST',
       }).catch(() => {});
     }
@@ -236,7 +236,7 @@ export class GoogleChromeOAuth {
             tokenBody.set('client_secret', cfg.googleOAuthClientSecret);
           }
 
-          const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          const tokenRes = await net.fetch('https://oauth2.googleapis.com/token', {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: tokenBody.toString(),
@@ -263,7 +263,7 @@ export class GoogleChromeOAuth {
           let email: string | null = null;
           let photoUrl: string | null = null;
           try {
-            const profRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            const profRes = await net.fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
               headers: { Authorization: `Bearer ${tokenJson.access_token}` },
               signal: AbortSignal.timeout(8000),
             });
@@ -360,7 +360,7 @@ export class GoogleChromeOAuth {
       });
       if (cfg.googleOAuthClientSecret) body.set('client_secret', cfg.googleOAuthClientSecret);
 
-      const res = await fetch('https://oauth2.googleapis.com/token', {
+      const res = await net.fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
@@ -396,7 +396,7 @@ export class GoogleChromeOAuth {
     const playlists: Array<{ id: string; title: string; songs: Song[] }> = [];
 
     // 1. Fetch liked videos (myRating=like)
-    const likedRes = await fetch(
+    const likedRes = await net.fetch(
       'https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&myRating=like&maxResults=50',
       { headers: authHeaders, signal: AbortSignal.timeout(12000) }
     );
@@ -436,7 +436,7 @@ export class GoogleChromeOAuth {
     }
 
     // 2. Fetch user's YouTube playlists + track items
-    const plRes = await fetch(
+    const plRes = await net.fetch(
       'https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=20',
       { headers: authHeaders, signal: AbortSignal.timeout(12000) }
     );
@@ -447,7 +447,7 @@ export class GoogleChromeOAuth {
       for (const pl of plJson.items ?? []) {
         if (!pl.id || !pl.snippet?.title) continue;
         try {
-          const itemsRes = await fetch(
+          const itemsRes = await net.fetch(
             `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,contentDetails&playlistId=${encodeURIComponent(pl.id)}&maxResults=50`,
             { headers: authHeaders, signal: AbortSignal.timeout(10000) }
           );

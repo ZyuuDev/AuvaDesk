@@ -295,14 +295,37 @@ export class AuvaStore {
   }
 
   async init(): Promise<void> {
+    let wasmBinary: Buffer | undefined;
+    const wasmFile = 'sql-wasm.wasm';
+    const candidates = [
+      path.join(__dirname, '..', 'node_modules', 'sql.js', 'dist', wasmFile),
+      path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', wasmFile),
+      ...(process.resourcesPath
+        ? [path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'sql.js', 'dist', wasmFile)]
+        : []),
+    ];
+    try {
+      candidates.unshift(require.resolve('sql.js/dist/sql-wasm.wasm'));
+    } catch {
+      // Fallback to explicit candidate paths
+    }
+    for (const c of candidates) {
+      try {
+        if (fs.existsSync(c)) {
+          wasmBinary = fs.readFileSync(c);
+          break;
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+
     const SQL = await initSqlJs({
+      ...(wasmBinary ? { wasmBinary: new Uint8Array(wasmBinary).buffer } : {}),
       locateFile: (file: string) => {
-        const candidates = [
-          path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', file),
-          path.join(__dirname, '..', 'node_modules', 'sql.js', 'dist', file),
-        ];
         for (const c of candidates) {
-          if (fs.existsSync(c)) return c;
+          const target = path.join(path.dirname(c), file);
+          if (fs.existsSync(target)) return target;
         }
         return file;
       },

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, screen, shell } from 'electron';
 import { parseAutoEqText } from '../shared/autoeq';
 import type {
   AppSettings,
@@ -46,6 +46,22 @@ import { AppAutoUpdater } from './updater';
 import { ytSession } from './ytSession';
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+if (process.platform === 'win32') {
+  app.setAppUserModelId('dev.zyuu.auvadesk');
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
 
 let mainWindow: BrowserWindow | null = null;
 let islandWindow: BrowserWindow | null = null;
@@ -64,6 +80,19 @@ function getResourcesDir(): string {
   const packagedPath = path.join(process.resourcesPath, 'resources');
   if (app.isPackaged && fs.existsSync(packagedPath)) return packagedPath;
   return path.join(app.getAppPath(), 'resources');
+}
+
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    path.join(app.getAppPath(), 'build', 'icon.ico'),
+    path.join(app.getAppPath(), 'build', 'icon.png'),
+    path.join(__dirname, '..', 'build', 'icon.ico'),
+    path.join(__dirname, '..', 'build', 'icon.png'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 function getMimeForExt(filePath: string): string {
@@ -147,7 +176,7 @@ async function startMediaProxyServer(): Promise<string> {
           // Determine total length (fallback via a quick 1-byte range probe if missing)
           let totalLen = entry.contentLength;
           if (!totalLen) {
-            const probe = await fetch(entry.directUrl, {
+            const probe = await net.fetch(entry.directUrl, {
               headers: { 'User-Agent': entry.userAgent, Range: 'bytes=0-0' },
               redirect: 'follow',
             });
@@ -235,6 +264,23 @@ async function startMediaProxyServer(): Promise<string> {
             }
           });
 
+          const fetchUpstreamChunk = async (url: string, headers: Record<string, string>) => {
+            for (let attempt = 0; attempt < 2 && !closed; attempt++) {
+              try {
+                const resp = await net.fetch(url, {
+                  headers,
+                  redirect: 'follow',
+                  signal: AbortSignal.any([ac.signal, AbortSignal.timeout(12000)]),
+                });
+                if (resp.ok || resp.status === 403 || attempt === 1) return resp;
+                resp.body?.cancel().catch(() => {});
+              } catch (err) {
+                if (closed || attempt === 1) throw err;
+              }
+            }
+            return null;
+          };
+
           const fetchChunkFromFull = async (pos: number, chunkEnd: number) => {
             const full = entry.fullStream;
             if (!full || full.contentLength !== totalLen) return null;
@@ -248,9 +294,9 @@ async function startMediaProxyServer(): Promise<string> {
               Referer: full.referer,
               Accept: '*/*',
             };
-            let resp = await fetch(u.toString(), { headers: hdrs, redirect: 'follow', signal: ac.signal });
+            let resp = await fetchUpstreamChunk(u.toString(), hdrs);
             // If CDN rejected with 403 past 1 MiB, refresh full stream once and retry
-            if (resp.status === 403 && pos >= IOS_HARD_LIMIT) {
+            if (resp && resp.status === 403 && pos >= IOS_HARD_LIMIT) {
               resp.body?.cancel().catch(() => {});
               ytSession.invalidateCachedStream(entry.videoId);
               const refreshed = await ytSession.resolveFullTrackStream(entry.videoId, entry.itag);
@@ -258,15 +304,11 @@ async function startMediaProxyServer(): Promise<string> {
                 entry.fullStream = refreshed;
                 const u2 = new URL(refreshed.baseUrl);
                 u2.searchParams.set('range', `${pos}-${cappedEnd}`);
-                resp = await fetch(u2.toString(), {
-                  headers: {
-                    'User-Agent': refreshed.userAgent,
-                    Origin: refreshed.origin,
-                    Referer: refreshed.referer,
-                    Accept: '*/*',
-                  },
-                  redirect: 'follow',
-                  signal: ac.signal,
+                resp = await fetchUpstreamChunk(u2.toString(), {
+                  'User-Agent': refreshed.userAgent,
+                  Origin: refreshed.origin,
+                  Referer: refreshed.referer,
+                  Accept: '*/*',
                 });
               }
             }
@@ -279,15 +321,11 @@ async function startMediaProxyServer(): Promise<string> {
             let upstream: globalThis.Response | null = null;
 
             if (entry.isFullLength && !entry.fullStream) {
-              // Full-length direct client: stream every 512 KB chunk cleanly to EOF
-              upstream = await fetch(entry.directUrl, {
-                headers: {
-                  'User-Agent': entry.userAgent,
-                  Accept: '*/*',
-                  Range: `bytes=${pos}-${chunkEnd}`,
-                },
-                redirect: 'follow',
-                signal: ac.signal,
+              // Full-length direct client: stream every 512 KB chunk cleanly to EOF via Chromium net.fetch (HTTP/2 + QUIC)
+              upstream = await fetchUpstreamChunk(entry.directUrl, {
+                'User-Agent': entry.userAgent,
+                Accept: '*/*',
+                Range: `bytes=${pos}-${chunkEnd}`,
               });
             } else if (entry.fullStream && entry.fullStream.contentLength === totalLen) {
               // Full-length Chromium PO-token stream with matching byte layout
@@ -295,17 +333,13 @@ async function startMediaProxyServer(): Promise<string> {
             } else if (pos < IOS_HARD_LIMIT) {
               // Fast-start any bytes strictly below 1 MiB immediately from fallback IOS while background upgrade finishes
               chunkEnd = Math.min(rawEnd, IOS_HARD_LIMIT - 1);
-              upstream = await fetch(entry.directUrl, {
-                headers: {
-                  'User-Agent': entry.userAgent,
-                  Accept: '*/*',
-                  Range: `bytes=${pos}-${chunkEnd}`,
-                },
-                redirect: 'follow',
-                signal: ac.signal,
+              upstream = await fetchUpstreamChunk(entry.directUrl, {
+                'User-Agent': entry.userAgent,
+                Accept: '*/*',
+                Range: `bytes=${pos}-${chunkEnd}`,
               });
-              if (!upstream.ok && entry.upgradePromise) {
-                upstream.body?.cancel().catch(() => {});
+              if ((!upstream || !upstream.ok) && entry.upgradePromise) {
+                upstream?.body?.cancel().catch(() => {});
                 await entry.upgradePromise;
                 upstream = await fetchChunkFromFull(pos, chunkEnd);
               }
@@ -957,6 +991,7 @@ function createDesktopIslandWindow(): void {
 }
 
 function createWindow(): void {
+  const iconPath = resolveAppIconPath();
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 840,
@@ -966,6 +1001,7 @@ function createWindow(): void {
     titleBarStyle: 'hidden',
     backgroundColor: '#0F0F12',
     show: false,
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -989,6 +1025,7 @@ function createWindow(): void {
   }
 }
 
+if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   const resourcesDir = getResourcesDir();
@@ -1052,6 +1089,7 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+}
 
 app.on('before-quit', () => {
   store?.persistNow();

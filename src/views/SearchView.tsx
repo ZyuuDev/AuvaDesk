@@ -75,10 +75,15 @@ export function SearchView() {
     }
   };
 
+  const exactSongMatch =
+    Boolean(result?.songs?.length) &&
+    result!.songs.some((s) => s.title.trim().toLowerCase() === query.trim().toLowerCase());
+
   const showTanyaCard =
     tanyaPreview &&
     tanyaPreview.intent !== 'UNKNOWN' &&
-    tanyaPreview.confidence >= 0.45;
+    tanyaPreview.confidence >= 0.45 &&
+    !(exactSongMatch && (tanyaPreview.intent === 'CONTROL' || tanyaPreview.intent === 'FIND_BY_LYRICS'));
 
   return (
     <div className="stage-inner">

@@ -1,6 +1,6 @@
 {
   "name": "auvadesk",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "AuvaDesk - Desktop music streaming, local library, DSP audio studio, and creative music companion",
   "author": "Arrasyd Nanda Fairuz <zyuudev@gmail.com>",
   "license": "MIT",
@@ -48,15 +48,23 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
-      "resources/**/*"
+      "build/icon.ico",
+      "build/icon.png",
+      "resources/**/*",
+      "!resources/publish-config.local.json"
     ],
     "extraResources": [
       {
         "from": "resources",
-        "to": "resources"
+        "to": "resources",
+        "filter": [
+          "**/*",
+          "!publish-config.local.json"
+        ]
       }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -69,7 +77,10 @@
       "allowToChangeInstallationDirectory": true,
       "differentialPackage": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
     },
     "publish": [
       {

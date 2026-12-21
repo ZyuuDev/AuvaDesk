@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { net } from 'electron';
 import type { DownloadItem, Song } from '../shared/types';
 import type { AuvaStore } from './db';
 import { resolveDirectDownloadStream } from './innertube';
@@ -143,7 +144,11 @@ export class OfflineDownloader {
           hdrs.Range = `bytes=${pos}-${end}`;
         }
 
-        const res = await fetch(reqUrl, { headers: hdrs, redirect: 'follow' });
+        const res = await net.fetch(reqUrl, {
+          headers: hdrs,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(15000),
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status} saat mengunduh`);
         const buf = Buffer.from(await res.arrayBuffer());
         ws.write(buf);
