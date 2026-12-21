@@ -1,14 +1,14 @@
 {
   "name": "auvadesk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "AuvaDesk - Desktop music streaming, local library, DSP audio studio, and creative music companion",
   "author": "Arrasyd Nanda Fairuz <zyuudev@gmail.com>",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zyuudev/AuvaDesk.git"
+    "url": "https://github.com/ZyuuDev/AuvaDesk.git"
   },
-  "homepage": "https://github.com/zyuudev/AuvaDesk#readme",
+  "homepage": "https://github.com/ZyuuDev/AuvaDesk#readme",
   "private": false,
   "main": "dist-electron/main.cjs",
   "scripts": {
@@ -74,7 +74,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "zyuudev",
+        "owner": "ZyuuDev",
         "repo": "AuvaDesk",
         "releaseType": "release"
       }

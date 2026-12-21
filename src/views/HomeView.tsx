@@ -26,6 +26,7 @@ export function HomeView() {
   const {
     settings,
     copy,
+    ytAccount,
     homeFeed,
     homeLoading,
     refreshHome,
@@ -48,7 +49,7 @@ export function HomeView() {
   const [loadingCol, setLoadingCol] = useState(false);
 
   const hour = new Date().getHours();
-  const greeting =
+  const baseGreeting =
     hour < 11
       ? copy.home.greetingMorning
       : hour < 15
@@ -56,6 +57,8 @@ export function HomeView() {
         : hour < 19
           ? copy.home.greetingEvening
           : copy.home.greetingNight;
+  const userFirstName = (ytAccount.name || settings.profileName || '').trim().split(/\s+/)[0];
+  const greeting = userFirstName ? `${baseGreeting}, ${userFirstName}` : baseGreeting;
 
   const openCollection = async (item: ShelfItem) => {
     if (item.kind === 'song') {

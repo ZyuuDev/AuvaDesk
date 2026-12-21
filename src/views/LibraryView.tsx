@@ -23,7 +23,6 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
     ytAccount,
     signInChromeOAuth,
     signingInChrome,
-    signInGoogle,
     syncYtLibrary,
     syncingYt,
     localSongs,
@@ -475,43 +474,40 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
       {/* IMPORT & BACKUP */}
       {tab === 'import' && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-          <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <h2 className="section-title">
-              {settings.language === 'id' ? 'Sinkronisasi YouTube Music' : 'YouTube Music Sync'}
-            </h2>
-            <p className="page-subtitle" style={{ margin: 0 }}>
-              {ytAccount.signedIn
-                ? settings.language === 'id'
-                  ? `Terhubung sebagai ${ytAccount.name || 'YouTube Music'}. Tarik Lagu Disukai dan Playlist kamu langsung ke Pustaka lokal.`
-                  : `Signed in as ${ytAccount.name || 'YouTube Music'}. Pull your Liked Music and Playlists into your local Library.`
-                : settings.language === 'id'
-                  ? 'Masuk dengan akun Google resmi (kata sandi diketik langsung di halaman Google) untuk menyinkronkan pustaka YouTube Music kamu.'
-                  : 'Sign in via official Google login (password entered only on Google) to sync your YouTube Music library.'}
-            </p>
-            <div className="form-row">
-              {ytAccount.signedIn ? (
-                <button type="button" className="btn-primary" disabled={syncingYt} onClick={syncYtLibrary}>
-                  <IconRefresh size={14} />{' '}
-                  {syncingYt
-                    ? settings.language === 'id'
-                      ? 'Menyinkronkan...'
-                      : 'Syncing...'
-                    : settings.language === 'id'
-                      ? 'Sinkronkan sekarang'
-                      : 'Sync now'}
-                </button>
-              ) : (
-                <>
+          {ytAccount.oauthConfigured && (
+            <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h2 className="section-title">
+                {settings.language === 'id' ? 'Sinkronisasi Google / YouTube' : 'Google / YouTube Sync'}
+              </h2>
+              <p className="page-subtitle" style={{ margin: 0 }}>
+                {ytAccount.signedIn
+                  ? settings.language === 'id'
+                    ? `Terhubung sebagai ${ytAccount.name || 'Akun Google'}. Tarik Lagu Disukai dan Playlist kamu langsung ke Pustaka lokal.`
+                    : `Signed in as ${ytAccount.name || 'Google Account'}. Pull your Liked Songs and Playlists into your local Library.`
+                  : settings.language === 'id'
+                    ? 'Masuk 1 klik lewat browser Chrome utama kamu untuk menyinkronkan Lagu Disukai & Playlist.'
+                    : '1-click sign-in via your main Chrome browser to sync your Liked Songs & Playlists.'}
+              </p>
+              <div className="form-row">
+                {ytAccount.signedIn ? (
+                  <button type="button" className="btn-primary" disabled={syncingYt} onClick={syncYtLibrary}>
+                    <IconRefresh size={14} />{' '}
+                    {syncingYt
+                      ? settings.language === 'id'
+                        ? 'Menyinkronkan...'
+                        : 'Syncing...'
+                      : settings.language === 'id'
+                        ? 'Sinkronkan sekarang'
+                        : 'Sync now'}
+                  </button>
+                ) : (
                   <button type="button" className="btn-primary" disabled={signingInChrome} onClick={signInChromeOAuth}>
                     {settings.language === 'id' ? 'Masuk lewat Chrome' : 'Sign in via Chrome'}
                   </button>
-                  <button type="button" className="btn-secondary" onClick={signInGoogle}>
-                    {settings.language === 'id' ? 'Jendela YT Music' : 'YT Music Window'}
-                  </button>
-                </>
-              )}
+                )}
+              </div>
             </div>
-          </div>
+          )}
 
           <form className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }} onSubmit={handleImportLink}>
             <h2 className="section-title">{copy.library.importTitle}</h2>

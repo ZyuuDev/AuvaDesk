@@ -4,7 +4,6 @@ import type {
   AudioQualityTier,
   FontPreset,
   LicenseComponent,
-  PublishConfig,
   RomanizeMode,
   ThemeMode,
   TranslationProvider,
@@ -39,6 +38,7 @@ export function SettingsView() {
     settings,
     updateSettings,
     copy,
+    setActiveTab,
     settingsSection,
     setSettingsSection,
     refreshLibrary,
@@ -47,7 +47,6 @@ export function SettingsView() {
     ytAccount,
     signInChromeOAuth,
     signingInChrome,
-    signInGoogle,
     signOutGoogle,
     syncYtLibrary,
     syncingYt,
@@ -59,28 +58,22 @@ export function SettingsView() {
     toggleDesktopIsland,
   } = useApp();
   const [licenses, setLicenses] = useState<LicenseComponent[]>([]);
-  const [showPublishCfg, setShowPublishCfg] = useState(false);
-  const [pubCfg, setPubCfg] = useState<PublishConfig>({
-    googleOAuthClientId: '',
-    googleOAuthClientSecret: '',
-    githubOwner: '',
-    githubRepo: 'AuvaDesk',
-  });
-  const [savingPub, setSavingPub] = useState(false);
+  const [profileNameInput, setProfileNameInput] = useState(settings.profileName || '');
 
   const isId = settings.language === 'id';
 
   useEffect(() => {
-    if (settingsSection === 'account' && window.auva) {
-      window.auva.getPublishConfig().then(setPubCfg).catch(() => {});
-    }
+    setProfileNameInput(settings.profileName || '');
+  }, [settings.profileName]);
+
+  useEffect(() => {
     if (settingsSection === 'about' && licenses.length === 0 && window.auva) {
       window.auva.getLicenses().then(setLicenses);
     }
   }, [settingsSection, licenses.length]);
 
   const sections = [
-    { id: 'account', label: isId ? 'Akun, Chrome & Update' : 'Account & Updates' },
+    { id: 'account', label: isId ? 'Profil & Pembaruan' : 'Profile & Updates' },
     { id: 'general', label: copy.settings.secGeneral },
     { id: 'look', label: copy.settings.secLook },
     { id: 'sound', label: copy.settings.secSound },
@@ -125,6 +118,96 @@ export function SettingsView() {
         <div className="panel-card">
           {settingsSection === 'account' && (
             <>
+              {/* 1. Zero-Login Local Profile (works immediately out of the box, no account or OAuth needed) */}
+              <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  {settings.profileAvatar ? (
+                    <img
+                      src={settings.profileAvatar}
+                      alt=""
+                      style={{ width: 46, height: 46, borderRadius: 999, objectFit: 'cover', flexShrink: 0 }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: 46,
+                        height: 46,
+                        borderRadius: 999,
+                        background: 'var(--accent-soft)',
+                        color: 'var(--accent-text)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontWeight: 700,
+                        fontSize: 18,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {(profileNameInput.trim()[0] || 'A').toUpperCase()}
+                    </div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="setting-label">
+                      {isId ? 'Profil Lokal (Langsung Pakai Tanpa Login)' : 'Local Profile (No Sign-In Needed)'}
+                    </div>
+                    <div className="setting-desc">
+                      {isId
+                        ? 'Semua fitur streaming, lirik, chord, unduhan offline, dan studio bisa langsung dipakai tanpa login. Atur nama & foto lokal untuk Dengar Bersama dan Titik Temu.'
+                        : 'All streaming, lyrics, chords, offline downloads, and studio tools work immediately without an account. Set a local display name & avatar for Listen Together and Taste Blend.'}
+                    </div>
+                  </div>
+                </div>
+                <form
+                  className="form-row"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await updateSettings({ profileName: profileNameInput.trim() });
+                    showToast(isId ? 'Profil lokal tersimpan.' : 'Local profile saved.');
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="text-input"
+                    value={profileNameInput}
+                    onChange={(e) => setProfileNameInput(e.target.value)}
+                    placeholder={isId ? 'Nama tampilan kamu (misal: Fairuz)' : 'Your display name'}
+                  />
+                  <label className="btn-secondary" style={{ cursor: 'pointer' }}>
+                    {isId ? 'Pilih Foto' : 'Pick Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            updateSettings({ profileAvatar: reader.result });
+                            showToast(isId ? 'Foto profil diperbarui.' : 'Profile photo updated.');
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {settings.profileAvatar && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => updateSettings({ profileAvatar: '' })}
+                    >
+                      {isId ? 'Hapus Foto' : 'Clear Photo'}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary">
+                    {isId ? 'Simpan Profil' : 'Save Profile'}
+                  </button>
+                </form>
+              </div>
+
+              {/* 2. Optional Google Chrome 1-Click Sync (shown seamlessly when OAuth is bundled, else direct playlist link import) */}
               <div className="setting-row" style={{ flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 240 }}>
                   {ytAccount.photoUrl && (
@@ -135,28 +218,26 @@ export function SettingsView() {
                       <span>
                         {ytAccount.signedIn
                           ? ytAccount.name || 'Akun Google'
-                          : isId
-                            ? 'Akun Google / YouTube (Browser Chrome)'
-                            : 'Google / YouTube Account (Chrome Browser)'}
-                      </span>
-                      {ytAccount.signedIn && (
-                        <span className="tanya-meta-chip">
-                          {ytAccount.authMode === 'chrome_oauth'
+                          : ytAccount.oauthConfigured
                             ? isId
-                              ? 'Chrome OAuth 2.0'
-                              : 'Chrome OAuth 2.0'
+                              ? 'Sinkronisasi Akun Google (Chrome)'
+                              : 'Google Account Sync (Chrome)'
                             : isId
-                              ? 'Sesi YT Music'
-                              : 'YT Music Session'}
-                        </span>
-                      )}
+                              ? 'Impor Playlist YouTube & YT Music'
+                              : 'Import YouTube & YT Music Playlists'}
+                      </span>
+                      {ytAccount.signedIn && <span className="tanya-meta-chip">Chrome OAuth</span>}
                     </div>
                     <div className="setting-desc">
                       {ytAccount.signedIn
-                        ? ytAccount.handle || (isId ? 'Sesi aman aktif di perangkat ini' : 'Active secure session on this device')
-                        : isId
-                          ? 'Membuka tab resmi di browser Chrome utama kamu (OAuth 2.0 + PKCE) agar cukup 1 klik pilih akun tanpa ketik ulang sandi.'
-                          : 'Opens a tab in your main Chrome browser (OAuth 2.0 + PKCE) so you pick your existing Google account in 1 click without retyping passwords.'}
+                        ? ytAccount.handle || (isId ? 'Terhubung aman lewat browser Chrome' : 'Connected securely via Chrome browser')
+                        : ytAccount.oauthConfigured
+                          ? isId
+                            ? 'Opsional. Membuka Chrome utama kamu agar cukup 1 klik pilih akun untuk menarik Lagu Disukai & Playlist.'
+                            : 'Optional. Opens your Chrome browser for 1-click Google account sync of Liked Songs & Playlists.'
+                          : isId
+                            ? 'Tidak perlu login atau isi OAuth. Tempel tautan playlist atau album YouTube Music langsung di Pustaka > Impor.'
+                            : 'No sign-in or OAuth needed. Paste any YouTube or YouTube Music playlist link directly in Library > Import.'}
                     </div>
                   </div>
                 </div>
@@ -176,26 +257,25 @@ export function SettingsView() {
                         {isId ? 'Keluar' : 'Sign out'}
                       </button>
                     </>
+                  ) : ytAccount.oauthConfigured ? (
+                    <button type="button" className="btn-primary" disabled={signingInChrome} onClick={signInChromeOAuth}>
+                      {signingInChrome
+                        ? isId
+                          ? 'Menunggu Chrome...'
+                          : 'Waiting for Chrome...'
+                        : isId
+                          ? 'Masuk lewat Chrome'
+                          : 'Sign in via Chrome'}
+                    </button>
                   ) : (
-                    <>
-                      <button type="button" className="btn-primary" disabled={signingInChrome} onClick={signInChromeOAuth}>
-                        {signingInChrome
-                          ? isId
-                            ? 'Menunggu Chrome...'
-                            : 'Waiting for Chrome...'
-                          : isId
-                            ? 'Masuk lewat Chrome'
-                            : 'Sign in via Chrome'}
-                      </button>
-                      <button type="button" className="btn-secondary" onClick={signInGoogle}>
-                        {isId ? 'Jendela YT Music' : 'YT Music Window'}
-                      </button>
-                    </>
+                    <button type="button" className="btn-secondary" onClick={() => setActiveTab('library')}>
+                      {isId ? 'Buka Impor Playlist' : 'Open Playlist Import'}
+                    </button>
                   )}
                 </div>
               </div>
 
-              {/* Auto-Updater (Delta updates without re-downloading .exe) */}
+              {/* 3. Auto-Updater (Delta updates without re-downloading .exe) */}
               <div className="setting-row" style={{ flexWrap: 'wrap' }}>
                 <div style={{ flex: 1, minWidth: 240 }}>
                   <div className="setting-label" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -285,125 +365,6 @@ export function SettingsView() {
                   </div>
                 </div>
                 <Toggle checked={islandOpen} label="Desktop Island" onChange={() => toggleDesktopIsland()} />
-              </div>
-
-              {/* Developer / Publish Config (Chrome OAuth Client ID + GitHub Release Repo) */}
-              <div className="setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                  <div>
-                    <div className="setting-label">
-                      {isId ? 'Konfigurasi Publikasi (Chrome OAuth & GitHub Releases)' : 'Publish Setup (Chrome OAuth & GitHub Releases)'}
-                    </div>
-                    <div className="setting-desc">
-                      {isId
-                        ? `Status Chrome OAuth: ${ytAccount.oauthConfigured ? 'Terpasang' : 'Belum diisi'} · Repo Auto-Update: ${updateState.repoConfigured ? `${pubCfg.githubOwner}/${pubCfg.githubRepo}` : 'Belum diisi'}`
-                        : `Chrome OAuth: ${ytAccount.oauthConfigured ? 'Configured' : 'Not set'} · Auto-Update Repo: ${updateState.repoConfigured ? `${pubCfg.githubOwner}/${pubCfg.githubRepo}` : 'Not set'}`}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setShowPublishCfg((s) => !s)}
-                  >
-                    {showPublishCfg ? (isId ? 'Tutup Konfigurasi' : 'Hide Setup') : isId ? 'Atur OAuth & Repo' : 'Configure OAuth & Repo'}
-                  </button>
-                </div>
-
-                {showPublishCfg && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      setSavingPub(true);
-                      try {
-                        const saved = await window.auva.savePublishConfig(pubCfg);
-                        setPubCfg(saved);
-                        showToast(
-                          isId
-                            ? 'Konfigurasi lokal tersimpan! Untuk rilis publik, salin nilai yang sama ke resources/publish-config.json.'
-                            : 'Local config saved! For public builds, put the same values in resources/publish-config.json.'
-                        );
-                      } finally {
-                        setSavingPub(false);
-                      }
-                    }}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                      padding: 14,
-                      borderRadius: 'var(--radius-ctrl)',
-                      background: 'var(--bg-recessed)',
-                      border: '1px solid var(--border)',
-                    }}
-                  >
-                    <div>
-                      <label className="setting-label" style={{ display: 'block', marginBottom: 4, fontSize: 12.5 }}>
-                        Google OAuth Client ID (Desktop App)
-                      </label>
-                      <input
-                        type="text"
-                        className="text-input"
-                        style={{ width: '100%' }}
-                        value={pubCfg.googleOAuthClientId}
-                        onChange={(e) => setPubCfg((p) => ({ ...p, googleOAuthClientId: e.target.value }))}
-                        placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                      />
-                    </div>
-                    <div>
-                      <label className="setting-label" style={{ display: 'block', marginBottom: 4, fontSize: 12.5 }}>
-                        Google OAuth Client Secret ({isId ? 'opsional untuk Desktop Client' : 'optional for Desktop Client'})
-                      </label>
-                      <input
-                        type="password"
-                        className="text-input"
-                        style={{ width: '100%' }}
-                        value={pubCfg.googleOAuthClientSecret}
-                        onChange={(e) => setPubCfg((p) => ({ ...p, googleOAuthClientSecret: e.target.value }))}
-                        placeholder="GOCSPX-..."
-                      />
-                    </div>
-                    <div className="form-row">
-                      <div style={{ flex: 1, minWidth: 160 }}>
-                        <label className="setting-label" style={{ display: 'block', marginBottom: 4, fontSize: 12.5 }}>
-                          GitHub Owner / Username
-                        </label>
-                        <input
-                          type="text"
-                          className="text-input"
-                          style={{ width: '100%', minWidth: 0 }}
-                          value={pubCfg.githubOwner}
-                          onChange={(e) => setPubCfg((p) => ({ ...p, githubOwner: e.target.value }))}
-                          placeholder="username-github-kamu"
-                        />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 160 }}>
-                        <label className="setting-label" style={{ display: 'block', marginBottom: 4, fontSize: 12.5 }}>
-                          GitHub Repository
-                        </label>
-                        <input
-                          type="text"
-                          className="text-input"
-                          style={{ width: '100%', minWidth: 0 }}
-                          value={pubCfg.githubRepo}
-                          onChange={(e) => setPubCfg((p) => ({ ...p, githubRepo: e.target.value }))}
-                          placeholder="AuvaDesk"
-                        />
-                      </div>
-                    </div>
-                    <div className="form-row" style={{ justifyContent: 'space-between', marginTop: 4 }}>
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => window.auva.openExternal('https://console.cloud.google.com/apis/credentials')}
-                      >
-                        {isId ? 'Buka Google Cloud Console' : 'Open Google Cloud Console'}
-                      </button>
-                      <button type="submit" className="btn-primary" disabled={savingPub}>
-                        {savingPub ? (isId ? 'Menyimpan...' : 'Saving...') : isId ? 'Simpan Konfigurasi' : 'Save Config'}
-                      </button>
-                    </div>
-                  </form>
-                )}
               </div>
             </>
           )}
@@ -807,15 +768,15 @@ export function SettingsView() {
           {settingsSection === 'about' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
-                <h2 className="section-title">AuvaDesk v1.0.0</h2>
+                <h2 className="section-title">AuvaDesk v{updateState.currentVersion}</h2>
                 <p className="page-subtitle">{copy.settings.aboutDesc}</p>
                 <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-secondary"
-                    onClick={() => window.auva.openExternal('https://github.com/zyuudev/AuvaDesk')}
+                    onClick={() => window.auva.openExternal('https://github.com/ZyuuDev/AuvaDesk')}
                   >
-                    github.com/zyuudev/AuvaDesk
+                    github.com/ZyuuDev/AuvaDesk
                   </button>
                 </div>
               </div>

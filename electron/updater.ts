@@ -1,4 +1,4 @@
-import { app } from 'electron';
+import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import type { UpdateState } from '../shared/types';
 import type { PublishConfigManager } from './publishConfig';
@@ -174,7 +174,7 @@ export class AppAutoUpdater {
       }
 
       try {
-        const res = await fetch(
+        const res = await net.fetch(
           `https://api.github.com/repos/${encodeURIComponent(cfg.githubOwner)}/${encodeURIComponent(cfg.githubRepo)}/releases/latest`,
           {
             headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'AuvaDesk-Updater' },

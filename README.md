@@ -2,7 +2,7 @@
 
 Desktop music streaming, local library, Web Audio DSP studio, synced lyrics, guitar chords, and creative music companion for Windows, built with **Electron + React + TypeScript + SQLite**.
 
-Created by **Arrasyd Nanda Fairuz** ([zyuudev](https://github.com/zyuudev)).
+Created by **Arrasyd Nanda Fairuz** ([ZyuuDev](https://github.com/ZyuuDev)).
 
 ---
 
@@ -43,7 +43,7 @@ Created by **Arrasyd Nanda Fairuz** ([zyuudev](https://github.com/zyuudev)).
 
 ### Install & Run
 ```powershell
-git clone https://github.com/zyuudev/AuvaDesk.git
+git clone https://github.com/ZyuuDev/AuvaDesk.git
 cd AuvaDesk
 npm install
 npm start

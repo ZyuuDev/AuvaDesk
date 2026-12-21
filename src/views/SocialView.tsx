@@ -127,8 +127,9 @@ export function SocialView() {
   const timerRef = useRef<number | null>(null);
 
   // ---- Dengar Bersama (LAN Live Room) state ----
-  const [hostName, setHostName] = useState(ytAccount.name || 'Host AuvaDesk');
-  const [guestName, setGuestName] = useState(ytAccount.name || 'Teman AuvaDesk');
+  const displayName = ytAccount.name || settings.profileName?.trim() || '';
+  const [hostName, setHostName] = useState(displayName || 'Host AuvaDesk');
+  const [guestName, setGuestName] = useState(displayName || 'Teman AuvaDesk');
   const [joinUrlInput, setJoinUrlInput] = useState('');
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -147,11 +148,12 @@ export function SocialView() {
   }, [setLiveState]);
 
   useEffect(() => {
-    if (ytAccount.name) {
-      setHostName((prev) => (prev === 'Host AuvaDesk' ? ytAccount.name! : prev));
-      setGuestName((prev) => (prev === 'Teman AuvaDesk' ? ytAccount.name! : prev));
+    const resolved = ytAccount.name || settings.profileName?.trim();
+    if (resolved) {
+      setHostName((prev) => (prev === 'Host AuvaDesk' ? resolved : prev));
+      setGuestName((prev) => (prev === 'Teman AuvaDesk' ? resolved : prev));
     }
-  }, [ytAccount.name]);
+  }, [ytAccount.name, settings.profileName]);
 
   // Cleanup quiz audio on unmount or tab change
   const stopQuizAudio = () => {
@@ -423,7 +425,7 @@ export function SocialView() {
 
     return {
       v: 1,
-      name: ytAccount.name || 'Pengguna AuvaDesk',
+      name: ytAccount.name || settings.profileName?.trim() || 'Pengguna AuvaDesk',
       peakHour,
       totalPlays: stats?.totalPlays ?? 0,
       artists: Array.from(artistSet).filter(Boolean).slice(0, 12),

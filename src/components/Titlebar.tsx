@@ -3,7 +3,7 @@ import { useApp } from '../context/AppContext';
 import { BrandMark, IconTanya } from './Icons';
 
 export function Titlebar() {
-  const { setRightPanel, rightPanel, copy } = useApp();
+  const { setRightPanel, rightPanel, copy, updateState } = useApp();
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -17,7 +17,7 @@ export function Titlebar() {
       <div className="titlebar-left">
         <BrandMark size={22} />
         <span className="titlebar-brand">AuvaDesk</span>
-        <span className="titlebar-version">v1.0.0</span>
+        <span className="titlebar-version">v{updateState.currentVersion}</span>
       </div>
 
       <div className="titlebar-center">

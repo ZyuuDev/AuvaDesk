@@ -26,7 +26,7 @@ AuvaDesk memakai standar resmi **Google OAuth 2.0 + PKCE (RFC 8252)** melalui br
    {
      "googleOAuthClientId": "1234567890-xxxx.apps.googleusercontent.com",
      "googleOAuthClientSecret": "GOCSPX-xxxx",
-     "githubOwner": "zyuudev",
+     "githubOwner": "ZyuuDev",
      "githubRepo": "AuvaDesk"
    }
    ```
@@ -39,7 +39,7 @@ AuvaDesk memakai standar resmi **Google OAuth 2.0 + PKCE (RFC 8252)** melalui br
 AuvaDesk sudah terintegrasi dengan `electron-updater` + `differentialPackage: true` (`.blockmap`) di `package.json`.
 
 ### Persiapan Sekali Saja
-1. Pastikan `"owner": "zyuudev"` dan `"repo": "AuvaDesk"` di bagian `"publish"` pada `package.json` sudah sesuai dengan repository GitHub kamu.
+1. Pastikan `"owner": "ZyuuDev"` dan `"repo": "AuvaDesk"` di bagian `"publish"` pada `package.json` sudah sesuai dengan repository GitHub kamu.
 2. Di repository GitHub kamu, masuk ke **Settings > Secrets and variables > Actions**, lalu tambahkan (opsional jika ingin login Chrome otomatis terpasang saat CI build):
    - `AUVA_GOOGLE_CLIENT_ID`
    - `AUVA_GOOGLE_CLIENT_SECRET`

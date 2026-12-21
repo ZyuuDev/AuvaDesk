@@ -173,6 +173,8 @@ export interface AppSettings {
   tanyaInSearch: boolean;
   localFolders: string[];
   autoCheckUpdates?: boolean;
+  profileName?: string;
+  profileAvatar?: string;
   eq: EqConfig;
 }
 

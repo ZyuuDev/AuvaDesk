@@ -45,6 +45,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tanyaInSearch: true,
   localFolders: [],
   autoCheckUpdates: true,
+  profileName: '',
+  profileAvatar: '',
   eq: {
     enabled: false,
     presetId: 'flat',

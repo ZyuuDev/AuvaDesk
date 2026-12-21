@@ -173,7 +173,7 @@ export function Sidebar({ onOpenPlaylist }: SidebarProps) {
               {ytAccount.name || 'Akun Google'}
             </span>
           </button>
-        ) : (
+        ) : ytAccount.oauthConfigured ? (
           <button
             type="button"
             className="nav-item"
@@ -190,6 +190,26 @@ export function Sidebar({ onOpenPlaylist }: SidebarProps) {
                 : isId
                   ? 'Masuk lewat Chrome'
                   : 'Sign in via Chrome'}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => setActiveTab('settings')}
+            title={settings.profileName || (isId ? 'Profil Lokal' : 'Local Profile')}
+          >
+            {settings.profileAvatar ? (
+              <img
+                src={settings.profileAvatar}
+                alt=""
+                style={{ width: 24, height: 24, borderRadius: 999, objectFit: 'cover', flexShrink: 0 }}
+              />
+            ) : (
+              <IconUser size={18} />
+            )}
+            <span className="nav-item-text" style={{ fontSize: 12.5 }}>
+              {settings.profileName?.trim() || (isId ? 'Profil Lokal' : 'Local Profile')}
             </span>
           </button>
         )}
