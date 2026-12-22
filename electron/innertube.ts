@@ -1,4 +1,4 @@
-import type { AudioQualityTier, HomeFeed, HomeSection, NewReleaseItem, SearchResult, ShelfItem, Song, StreamInfo } from '../shared/types';
+import type { AudioQualityTier, HomeFeed, HomeSection, MoodMixPreset, NewReleaseItem, SearchResult, ShelfItem, Song, StreamInfo } from '../shared/types';
 import type { CapturedFullStream } from './ytSession';
 
 const YTM_BASE = 'https://music.youtube.com/youtubei/v1';
@@ -217,6 +217,12 @@ function parseResponsiveItem(renderer: Record<string, unknown>): { song?: Song; 
   const albumTitle = cleanParts[1] || getRunsText(col2).trim() || null;
 
   const explicit = JSON.stringify(renderer.badges ?? '').includes('MUSIC_EXPLICIT_BADGE');
+  const rawJson = JSON.stringify(renderer.overlay ?? flexCols[0] ?? '');
+  const isVideo =
+    parts.some((p) => /^video$/i.test(p)) ||
+    rawJson.includes('MUSIC_VIDEO_TYPE_UGC') ||
+    rawJson.includes('MUSIC_VIDEO_TYPE_OMV') ||
+    /\b(video\s*lirik|lyric\s*video|official\s*(?:music\s*)?video|mv\b)/i.test(title);
 
   if (videoId) {
     const song: Song = {
@@ -225,11 +231,11 @@ function parseResponsiveItem(renderer: Record<string, unknown>): { song?: Song; 
       artistNames,
       artistIds: '',
       albumId: null,
-      albumTitle,
+      albumTitle: null,
       durationSec,
       thumbnailUrl: thumb,
       explicit,
-      isVideo: false,
+      isVideo,
       likedAt: null,
       addedAt: null,
       source: 'ytmusic',
@@ -451,6 +457,11 @@ export async function searchYtMusic(query: string, country = 'ID', lang = 'id'):
               cardArtists.push(sp);
             }
           }
+          const cardIsVideo =
+            subParts.some((sp) => /^video$/i.test(sp)) ||
+            JSON.stringify(onTap ?? '').includes('MUSIC_VIDEO_TYPE_UGC') ||
+            JSON.stringify(onTap ?? '').includes('MUSIC_VIDEO_TYPE_OMV') ||
+            /\b(video\s*lirik|lyric\s*video|official\s*(?:music\s*)?video|mv\b)/i.test(title);
           songs.push({
             id: vid,
             title,
@@ -461,7 +472,7 @@ export async function searchYtMusic(query: string, country = 'ID', lang = 'id'):
             durationSec: cardDur,
             thumbnailUrl: thumb,
             explicit: false,
-            isVideo: false,
+            isVideo: cardIsVideo,
             likedAt: null,
             addedAt: null,
             source: 'ytmusic',
@@ -483,9 +494,15 @@ export async function searchYtMusic(query: string, country = 'ID', lang = 'id'):
       }
     });
 
+    // Prioritize official YouTube Music audio tracks (ATV) over UGC lyric/music videos
+    const orderedSongs = [
+      ...songs.filter((s) => !s.isVideo),
+      ...songs.filter((s) => s.isVideo),
+    ];
+
     return {
       query,
-      songs: songs.slice(0, 28),
+      songs: orderedSongs.slice(0, 28),
       albums: albums.slice(0, 8),
       artists: artists.slice(0, 8),
       playlists: playlists.slice(0, 8),
@@ -520,21 +537,66 @@ export async function fetchSearchSuggestions(query: string): Promise<string[]> {
   }
 }
 
-export async function fetchRadioTracks(videoId: string): Promise<Song[]> {
+export interface RawRadioResult {
+  tracks: Song[];
+  continuation: string | null;
+  relatedBrowseId: string | null;
+  lyricsBrowseId: string | null;
+}
+
+export async function fetchRadioBatchRaw(
+  videoId: string,
+  opts?: { continuation?: string | null; country?: string; lang?: string }
+): Promise<RawRadioResult> {
   try {
-    const data = await ytmPost('next', {
-      videoId,
-      playlistId: `RDAMVM${videoId}`,
-      isAudioOnly: true,
-    });
+    const gl = opts?.country || 'ID';
+    const hl = opts?.lang || 'id';
+    const body: Record<string, unknown> = opts?.continuation
+      ? { continuation: opts.continuation, isAudioOnly: true }
+      : {
+          videoId,
+          playlistId: `RDAMVM${videoId}`,
+          isAudioOnly: true,
+          params: 'wAEB',
+        };
+    const data = await ytmPost('next', body, gl, hl);
     const songs: Song[] = [];
     const seen = new Set<string>([videoId]);
+    let continuation: string | null = null;
+    let relatedBrowseId: string | null = null;
+    let lyricsBrowseId: string | null = null;
+
     walkObjects(data, (obj) => {
+      // Capture continuation token for infinite radio
+      const radioCont = obj.nextRadioContinuationData as Record<string, unknown> | undefined;
+      if (radioCont?.continuation && !continuation) {
+        continuation = String(radioCont.continuation);
+      }
+      const nextCont = obj.nextContinuationData as Record<string, unknown> | undefined;
+      if (nextCont?.continuation && !continuation) {
+        continuation = String(nextCont.continuation);
+      }
+
+      // Capture Lyrics & Related tabs browseIds (Auvalys Queue(lyricsBrowseId=..., relatedBrowseId=...))
+      const tab = obj.tabRenderer as Record<string, unknown> | undefined;
+      if (tab) {
+        const title = String(tab.title ?? '').toLowerCase();
+        const bid = ((tab.endpoint as Record<string, unknown>)?.browseEndpoint as Record<string, unknown>)?.browseId;
+        if (typeof bid === 'string') {
+          if (bid.startsWith('MPLYt') || title.includes('lyric') || title.includes('lirik')) {
+            lyricsBrowseId = bid;
+          } else if (bid.startsWith('MPTRt') || title.includes('related') || title.includes('terkait')) {
+            relatedBrowseId = bid;
+          }
+        }
+      }
+
       const item = obj.playlistPanelVideoRenderer as Record<string, unknown> | undefined;
       if (!item) return;
       const vid = String(item.videoId ?? '');
       if (!vid || seen.has(vid)) return;
       seen.add(vid);
+      const explicit = JSON.stringify(item.badges ?? '').includes('MUSIC_EXPLICIT_BADGE');
       songs.push({
         id: vid,
         title: getRunsText(item.title).trim() || 'Unknown Track',
@@ -544,17 +606,264 @@ export async function fetchRadioTracks(videoId: string): Promise<Song[]> {
         albumTitle: null,
         durationSec: parseDurationText(getRunsText(item.lengthText)),
         thumbnailUrl: getBestThumbnail(item.thumbnail),
-        explicit: false,
+        explicit,
         isVideo: false,
         likedAt: null,
         addedAt: null,
         source: 'ytmusic',
       });
     });
-    return songs.slice(0, 20);
+
+    // Pull additional "You might also like" songs from relatedBrowseId (Auvalys MixBook enrichment)
+    if (relatedBrowseId && !opts?.continuation) {
+      try {
+        const relData = await ytmPost('browse', { browseId: relatedBrowseId }, gl, hl);
+        walkObjects(relData, (obj) => {
+          if (obj.musicResponsiveListItemRenderer) {
+            const parsed = parseResponsiveItem(obj.musicResponsiveListItemRenderer as Record<string, unknown>);
+            if (parsed.song && !seen.has(parsed.song.id)) {
+              seen.add(parsed.song.id);
+              songs.push(parsed.song);
+            }
+          }
+        });
+      } catch {
+        // Non-fatal: keep primary radio tracks
+      }
+    }
+
+    return {
+      tracks: songs.slice(0, 45),
+      continuation,
+      relatedBrowseId,
+      lyricsBrowseId,
+    };
   } catch {
-    return [];
+    return { tracks: [], continuation: null, relatedBrowseId: null, lyricsBrowseId: null };
   }
+}
+
+export async function fetchRadioTracks(videoId: string): Promise<Song[]> {
+  const res = await fetchRadioBatchRaw(videoId);
+  return res.tracks.slice(0, 20);
+}
+
+export async function fetchYtMusicLyricsText(videoId: string): Promise<string | null> {
+  if (!videoId || videoId.startsWith('local_')) return null;
+  try {
+    const nextData = await ytmPost('next', { videoId, isAudioOnly: true });
+    let lyricsBrowseId: string | null = null;
+    walkObjects(nextData, (obj) => {
+      const tab = obj.tabRenderer as Record<string, unknown> | undefined;
+      if (!tab || lyricsBrowseId) return;
+      const bid = ((tab.endpoint as Record<string, unknown>)?.browseEndpoint as Record<string, unknown>)?.browseId;
+      if (typeof bid === 'string' && bid.startsWith('MPLYt')) {
+        lyricsBrowseId = bid;
+      }
+    });
+    if (!lyricsBrowseId) return null;
+    const browseData = await ytmPost('browse', { browseId: lyricsBrowseId });
+    let text = '';
+    walkObjects(browseData, (obj) => {
+      const shelf = obj.musicDescriptionShelfRenderer as Record<string, unknown> | undefined;
+      if (shelf?.description && !text) {
+        text = getRunsText(shelf.description).trim();
+      }
+    });
+    return text.length > 20 ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMoodCollection(
+  browseId: string,
+  params?: string,
+  country = 'ID',
+  lang = 'id'
+): Promise<{ title: string; subtitle: string; thumbnailUrl: string | null; songs: Song[]; playlists: ShelfItem[] }> {
+  const data = await ytmPost('browse', { browseId, ...(params ? { params } : {}) }, country, lang);
+  let title = '';
+  let subtitle = '';
+  let thumbnailUrl: string | null = null;
+  const songs: Song[] = [];
+  const playlists: ShelfItem[] = [];
+  const seen = new Set<string>();
+
+  walkObjects(data, (obj) => {
+    const hdr =
+      (obj.musicHeaderRenderer as Record<string, unknown>) ??
+      (obj.musicResponsiveHeaderRenderer as Record<string, unknown>) ??
+      (obj.musicDetailHeaderRenderer as Record<string, unknown>);
+    if (hdr && !title) {
+      title = getRunsText(hdr.title).trim();
+      subtitle = getRunsText(hdr.subtitle).trim();
+      thumbnailUrl = getBestThumbnail(hdr.thumbnail);
+    }
+    if (obj.musicResponsiveListItemRenderer) {
+      const parsed = parseResponsiveItem(obj.musicResponsiveListItemRenderer as Record<string, unknown>);
+      if (parsed.song && !seen.has(parsed.song.id)) {
+        seen.add(parsed.song.id);
+        songs.push(parsed.song);
+      } else if (parsed.shelf && parsed.shelf.browseId && !seen.has(parsed.shelf.id)) {
+        seen.add(parsed.shelf.id);
+        playlists.push(parsed.shelf);
+      }
+    }
+    if (obj.musicTwoRowItemRenderer) {
+      const parsed = parseTwoRowItem(obj.musicTwoRowItemRenderer as Record<string, unknown>);
+      if (parsed && !seen.has(parsed.id)) {
+        seen.add(parsed.id);
+        if (parsed.kind === 'song') {
+          songs.push({
+            id: parsed.id,
+            title: parsed.title,
+            artistNames: parsed.subtitle || 'YouTube Music',
+            artistIds: '',
+            albumId: null,
+            albumTitle: null,
+            durationSec: parsed.durationSec ?? null,
+            thumbnailUrl: parsed.thumbnailUrl,
+            explicit: false,
+            isVideo: false,
+            likedAt: null,
+            addedAt: null,
+            source: 'ytmusic',
+          });
+        } else {
+          playlists.push(parsed);
+        }
+      }
+    }
+  });
+
+  // If mood page returned playlists instead of direct tracks, pull tracks from top playlist so user can hit Play immediately
+  if (songs.length === 0 && playlists[0]?.browseId) {
+    try {
+      const col = await fetchCollectionTracks(playlists[0].browseId);
+      songs.push(...col.songs);
+      if (!thumbnailUrl) thumbnailUrl = col.thumbnailUrl;
+    } catch {
+      // Keep playlists list
+    }
+  }
+
+  return { title: title || 'Suasana', subtitle, thumbnailUrl, songs: songs.slice(0, 40), playlists: playlists.slice(0, 18) };
+}
+
+export async function fetchSingleVideoTrack(videoId: string): Promise<Song | null> {
+  try {
+    const data = await ytmPost('next', { videoId, isAudioOnly: true });
+    let found: Song | null = null;
+    walkObjects(data, (obj) => {
+      if (found) return;
+      const item = obj.playlistPanelVideoRenderer as Record<string, unknown> | undefined;
+      if (item && String(item.videoId ?? '') === videoId) {
+        found = {
+          id: videoId,
+          title: getRunsText(item.title).trim() || 'YouTube Track',
+          artistNames: getRunsText(item.shortBylineText).trim() || getRunsText(item.longBylineText).trim() || 'YouTube Music',
+          artistIds: '',
+          albumId: null,
+          albumTitle: null,
+          durationSec: parseDurationText(getRunsText(item.lengthText)),
+          thumbnailUrl: getBestThumbnail(item.thumbnail),
+          explicit: false,
+          isVideo: false,
+          likedAt: null,
+          addedAt: null,
+          source: 'ytmusic',
+        };
+      }
+    });
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMoodMixCandidates(
+  mood: MoodMixPreset,
+  artistHint?: string,
+  country = 'ID',
+  lang = 'id'
+): Promise<{ title: string; songs: Song[] }> {
+  const isId = lang === 'id';
+  const moodConfig: Record<MoodMixPreset, { titleId: string; titleEn: string; queries: string[] }> = {
+    sad: {
+      titleId: 'Mix Galau & Sedih',
+      titleEn: 'Sad & Heartbreak Mix',
+      queries: artistHint
+        ? [`${artistHint} lagu sedih galau`, `${artistHint} ballad akustik`]
+        : isId
+          ? ['lagu galau sedih indonesia terbaik', 'indie ballad sedih akustik indonesia']
+          : ['sad acoustic ballad songs', 'heartbreak indie slow songs'],
+    },
+    calm: {
+      titleId: 'Mix Santai & Akustik',
+      titleEn: 'Calm & Acoustic Mix',
+      queries: artistHint
+        ? [`${artistHint} acoustic unplugged`, `${artistHint} santai`]
+        : isId
+          ? ['lagu akustik santai senja indonesia', 'indie folk tenang indonesia']
+          : ['chill acoustic coffeehouse songs', 'soft indie folk calm'],
+    },
+    focus: {
+      titleId: 'Mix Fokus & Belajar',
+      titleEn: 'Deep Focus & Study Mix',
+      queries: artistHint
+        ? [`${artistHint} instrumental piano`, `${artistHint} lofi`]
+        : ['lofi chill beats study instrumental', 'soft piano ambient focus music'],
+    },
+    energetic: {
+      titleId: 'Mix Semangat & Cerah',
+      titleEn: 'Upbeat & Energy Mix',
+      queries: artistHint
+        ? [`${artistHint} upbeat hits`, `${artistHint} pop`]
+        : isId
+          ? ['lagu pop indonesia semangat ceria', 'upbeat pop hits workout']
+          : ['upbeat feel good pop hits', 'energetic indie pop'],
+    },
+    night: {
+      titleId: 'Mix Tengah Malam',
+      titleEn: 'Late Night Drive Mix',
+      queries: artistHint
+        ? [`${artistHint} late night chill`, `${artistHint} slow`]
+        : isId
+          ? ['lagu malam tenang syahdu indonesia', 'late night r&b indie chill']
+          : ['late night chill r&b indie', 'midnight calm dreamy pop'],
+    },
+    nostalgia: {
+      titleId: 'Mix Nostalgia 2000an',
+      titleEn: '2000s Nostalgia Mix',
+      queries: artistHint
+        ? [`${artistHint} nostalgia klasik`]
+        : isId
+          ? ['lagu pop band indonesia 2000an nostalgia', 'sheila on 7 peterpan dewa 19 hits']
+          : ['2000s nostalgic pop rock classics', 'throwback acoustic 2000s'],
+    },
+  };
+
+  const cfg = moodConfig[mood] ?? moodConfig.calm;
+  const results = await Promise.allSettled(cfg.queries.map((q) => searchYtMusic(q, country, lang)));
+  const pool: Song[] = [];
+  const seen = new Set<string>();
+  for (const r of results) {
+    if (r.status === 'fulfilled') {
+      for (const s of r.value.songs) {
+        if (!seen.has(s.id)) {
+          seen.add(s.id);
+          pool.push(s);
+        }
+      }
+    }
+  }
+  const title = artistHint
+    ? `${isId ? cfg.titleId : cfg.titleEn} · ${artistHint}`
+    : isId
+      ? cfg.titleId
+      : cfg.titleEn;
+  return { title, songs: pool };
 }
 
 export async function fetchCollectionTracks(
@@ -811,7 +1120,6 @@ export async function resolveAudioStream(
       durationSec: null,
       source: 'innertube',
       expiresAt: existingFull.capturedAt + 3 * 60 * 60 * 1000,
-      chorusMarks: [0.27, 0.58, 0.82],
     };
     streamCache.set(cacheKey, {
       videoId,
@@ -889,8 +1197,6 @@ export async function resolveAudioStream(
             ? Math.round(parseInt(chosen.approxDurationMs, 10) / 1000)
             : null;
 
-      const chorusMarks = durationSec && durationSec >= 90 ? [0.27, 0.58, 0.82] : undefined;
-
       const info: StreamInfo = {
         songId: videoId,
         url: `${mediaBaseUrl}/stream/${encodeURIComponent(cacheKey)}`,
@@ -902,7 +1208,6 @@ export async function resolveAudioStream(
         durationSec,
         source: 'innertube',
         expiresAt: Date.now() + expiresSec * 1000,
-        chorusMarks,
       };
 
       const entry: StreamCacheEntry = {
@@ -953,7 +1258,6 @@ export async function resolveAudioStream(
         durationSec: null,
         source: 'innertube',
         expiresAt: full.capturedAt + 3 * 60 * 60 * 1000,
-        chorusMarks: [0.27, 0.58, 0.82],
       };
       streamCache.set(cacheKey, {
         videoId,

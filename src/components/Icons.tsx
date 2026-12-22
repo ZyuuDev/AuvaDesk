@@ -298,6 +298,50 @@ export const IconChord = ({ size, className }: IconProps) => (
   </svg>
 );
 
+export const IconPlayNext = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M4 6h10M4 11h10M4 16h6" />
+    <path d="m14 14 5 3-5 3v-6Z" fill="currentColor" />
+    <path d="M18 6v4M16 8h4" />
+  </svg>
+);
+
+export const IconBan = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <circle cx="12" cy="12" r="8" />
+    <path d="m6.5 6.5 11 11" />
+  </svg>
+);
+
+export const IconLock = ({ size, className, locked }: IconProps & { locked?: boolean }) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    {locked ? (
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    ) : (
+      <path d="M8 11V8a4 4 0 0 1 7.6-1.7" />
+    )}
+  </svg>
+);
+
+export const IconArrowUp = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="m18 15-6-6-6 6" />
+  </svg>
+);
+
+export const IconArrowDown = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="m6 9 6 6 6-6" />
+  </svg>
+);
+
+export const IconWave = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="M3 12h2.5l2-6 3 12 3-9 2 5 2-2H21" />
+  </svg>
+);
+
 export const IconIsland = ({ size, className }: IconProps) => (
   <svg {...baseProps(size, className)}>
     <rect x="3" y="7.5" width="18" height="9" rx="4.5" />

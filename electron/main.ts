@@ -9,13 +9,17 @@ import { parseAutoEqText } from '../shared/autoeq';
 import type {
   AppSettings,
   AudioQualityTier,
+  ChordAnalysisResult,
   ChordSheet,
   IslandPayload,
   LanguageCode,
   LicenseComponent,
+  MoodMixPreset,
+  PersistedQueueState,
   PublishConfig,
   RoutineRule,
   Song,
+  SongMood,
   TebakScoreEntry,
   TranslationProvider,
   YtAccountInfo,
@@ -29,8 +33,10 @@ import {
   configureInnerTubeSession,
   fetchCollectionTracks,
   fetchHomeFeed,
+  fetchMoodCollection,
+  fetchMoodMixCandidates,
   fetchNewReleases,
-  fetchRadioTracks,
+  fetchRadioBatchRaw,
   fetchSearchSuggestions,
   fetchUserYtLikedAndPlaylists,
   getCachedStreamTarget,
@@ -39,7 +45,14 @@ import {
 } from './innertube';
 import { liveRoom } from './liveRoom';
 import { scanLocalFolder } from './localMusic';
-import { fetchLyricsMultiProvider, romanizeText, translateLyricsLines } from './lyrics';
+import {
+  detectChorusFromLyrics,
+  fetchLyricsMultiProvider,
+  LYRICS_PROVIDERS,
+  romanizeText,
+  translateLyricsLines,
+} from './lyrics';
+import { buildSmartShuffleQueue, rankRadioCandidates } from './moodEngine';
 import { PublishConfigManager } from './publishConfig';
 import { TanyaEngine } from './tanya';
 import { AppAutoUpdater } from './updater';
@@ -454,18 +467,141 @@ function registerIpc(): void {
 
   ipcMain.handle('music:home', (_e, country?: string, lang?: string) => {
     const s = store.getSettings();
-    return fetchHomeFeed(country || 'ID', lang || s.language || 'id');
+    return fetchHomeFeed(country || s.contentCountry || 'ID', lang || s.language || 'id');
+  });
+
+  ipcMain.handle('music:moodCollection', (_e, browseId: string, params?: string) => {
+    const s = store.getSettings();
+    return fetchMoodCollection(browseId, params, s.contentCountry || 'ID', s.language || 'id');
+  });
+
+  ipcMain.handle('music:buildMoodMix', async (_e, mood: MoodMixPreset, artistHint?: string) => {
+    const s = store.getSettings();
+    const raw = await fetchMoodMixCandidates(mood, artistHint, s.contentCountry || 'ID', s.language || 'id');
+    const seedVibeWord =
+      mood === 'sad'
+        ? 'lagu galau sedih ballad'
+        : mood === 'calm' || mood === 'focus' || mood === 'night'
+          ? 'acoustic calm lofi tenang'
+          : mood === 'energetic'
+            ? 'upbeat energetic pop'
+            : 'nostalgia pop band';
+    const syntheticSeed: Song = {
+      id: `__seed_${mood}`,
+      title: seedVibeWord,
+      artistNames: artistHint || '',
+      artistIds: '',
+      albumId: null,
+      albumTitle: null,
+      durationSec: 210,
+      thumbnailUrl: null,
+      explicit: false,
+      isVideo: false,
+      likedAt: null,
+      addedAt: null,
+      source: 'ytmusic',
+    };
+    const { ranked } = rankRadioCandidates(syntheticSeed, raw.songs, store, new Set(), s.hideExplicit);
+    return { title: raw.title, songs: ranked.slice(0, 22) };
   });
 
   ipcMain.handle('music:search', async (_e, query: string) => {
     store.addSearchQuery(query);
     const s = store.getSettings();
-    return searchYtMusic(query, 'ID', s.language || 'id');
+    const res = await searchYtMusic(query, s.contentCountry || 'ID', s.language || 'id');
+    const blocked = new Set(store.getBlockedSongIds());
+    return {
+      ...res,
+      songs: res.songs.filter((song) => !blocked.has(song.id) && (!s.hideExplicit || !song.explicit)),
+    };
   });
 
   ipcMain.handle('music:suggestions', (_e, query: string) => fetchSearchSuggestions(query));
-  ipcMain.handle('music:radio', (_e, songId: string) => fetchRadioTracks(songId));
+
+  ipcMain.handle(
+    'music:smartRadio',
+    async (_e, opts: { seedSong: Song; continuation?: string | null; excludeIds?: string[] }) => {
+      const s = store.getSettings();
+      const raw = await fetchRadioBatchRaw(opts.seedSong.id, {
+        continuation: opts.continuation,
+        country: s.contentCountry || 'ID',
+        lang: s.language || 'id',
+      });
+      if (raw.tracks.length > 0 && !opts.continuation) {
+        store.saveRelatedSongs(
+          opts.seedSong.id,
+          raw.tracks.map((t) => t.id)
+        );
+      }
+      const excludeSet = new Set(opts.excludeIds ?? []);
+      const { ranked, seedVibe } = rankRadioCandidates(
+        opts.seedSong,
+        raw.tracks,
+        store,
+        excludeSet,
+        s.hideExplicit
+      );
+      return {
+        tracks: ranked,
+        continuation: raw.continuation,
+        relatedBrowseId: raw.relatedBrowseId,
+        lyricsBrowseId: raw.lyricsBrowseId,
+        seedVibe,
+      };
+    }
+  );
+
+  ipcMain.handle('music:radio', async (_e, songId: string) => {
+    const s = store.getSettings();
+    const saved = store.getSongById(songId);
+    const raw = await fetchRadioBatchRaw(songId, { country: s.contentCountry || 'ID', lang: s.language || 'id' });
+    if (raw.tracks.length > 0) {
+      store.saveRelatedSongs(
+        songId,
+        raw.tracks.map((t) => t.id)
+      );
+    }
+    const seed: Song = saved ?? {
+      id: songId,
+      title: '',
+      artistNames: '',
+      artistIds: '',
+      albumId: null,
+      albumTitle: null,
+      durationSec: null,
+      thumbnailUrl: null,
+      explicit: false,
+      isVideo: false,
+      likedAt: null,
+      addedAt: null,
+      source: 'ytmusic',
+    };
+    const { ranked } = rankRadioCandidates(seed, raw.tracks, store, new Set(), s.hideExplicit);
+    return ranked;
+  });
+
   ipcMain.handle('music:collection', (_e, browseId: string) => fetchCollectionTracks(browseId));
+
+  ipcMain.handle('mood:save', (_e, mood: SongMood, artistNames?: string) => store.saveSongMood(mood, artistNames));
+  ipcMain.handle('mood:get', (_e, songId: string) => store.getSongMood(songId));
+  ipcMain.handle('queue:smartShuffle', (_e, songs: Song[], currentIndex: number) =>
+    buildSmartShuffleQueue(songs, currentIndex, store)
+  );
+  ipcMain.handle('song:toggleBlock', (_e, songId: string) => store.toggleBlockSong(songId));
+  ipcMain.handle('song:getBlocked', () => store.getBlockedSongIds());
+  ipcMain.handle('queue:getState', () => store.getQueueState());
+  ipcMain.handle('queue:saveState', (_e, state: PersistedQueueState) => store.saveQueueState(state));
+
+  const getRealChorusMarks = (songId: string, durationSec: number | null): number[] | undefined => {
+    const analysis = store.getChordAnalysis(songId);
+    if (analysis && analysis.chorusRatios.length > 0) return analysis.chorusRatios;
+    const cachedLyr = store.getCachedLyrics(songId);
+    if (cachedLyr && cachedLyr.synced.length > 0) {
+      const detected = detectChorusFromLyrics(cachedLyr.synced, durationSec);
+      if (detected.length > 0) return detected;
+    }
+    return undefined;
+  };
 
   ipcMain.handle('music:stream', async (_e, songId: string, quality: AudioQualityTier) => {
     const dlPath = downloader.getDownloadedFilePath(songId);
@@ -482,7 +618,7 @@ function registerIpc(): void {
         durationSec: savedSong?.durationSec ?? null,
         source: 'local' as const,
         expiresAt: Date.now() + 86_400_000,
-        chorusMarks: savedSong?.durationSec && savedSong.durationSec >= 90 ? [0.27, 0.58, 0.82] : undefined,
+        chorusMarks: getRealChorusMarks(songId, savedSong?.durationSec ?? null),
       };
     }
 
@@ -499,27 +635,34 @@ function registerIpc(): void {
         durationSec: localSong.durationSec,
         source: 'local' as const,
         expiresAt: Date.now() + 86_400_000,
-        chorusMarks: localSong.durationSec && localSong.durationSec >= 90 ? [0.27, 0.58, 0.82] : undefined,
+        chorusMarks: getRealChorusMarks(songId, localSong.durationSec),
       };
     }
 
     const info = await resolveAudioStream(songId, quality, mediaBaseUrl);
     if (!info.error) {
       store.saveHeardStream(songId, info.loudnessDb, info.codec, info.bitrateBps, info.sampleRateHz);
+      const realChorus = getRealChorusMarks(songId, info.durationSec);
+      if (realChorus) info.chorusMarks = realChorus;
     }
     return info;
   });
 
-  ipcMain.handle('lyrics:get', async (_e, song: Song) => {
-    const cached = store.getCachedLyrics(song.id);
-    if (cached && (cached.synced.length > 0 || cached.plain)) {
-      return cached;
+  ipcMain.handle('lyrics:get', async (_e, song: Song, preferredSource?: string | null) => {
+    const savedPick = preferredSource ?? store.getLyricsPick(song.id);
+    if (!preferredSource) {
+      const cached = store.getCachedLyrics(song.id);
+      if (cached && (cached.synced.length > 0 || cached.plain)) {
+        return { ...cached, availableSources: [...LYRICS_PROVIDERS] };
+      }
     }
-    const fetched = await fetchLyricsMultiProvider(song);
+    const fetched = await fetchLyricsMultiProvider(song, savedPick);
     if (fetched) {
+      if (preferredSource) store.saveLyricsPick(song.id, fetched.source);
       store.saveLyrics(fetched);
+      return { ...fetched, availableSources: [...LYRICS_PROVIDERS] };
     }
-    return fetched;
+    return null;
   });
 
   ipcMain.handle('lyrics:shift', (_e, songId: string, shiftMs: number) => {
@@ -528,11 +671,24 @@ function registerIpc(): void {
 
   ipcMain.handle(
     'lyrics:translate',
-    (
+    async (
       _e,
       lines: string[],
-      opts: { provider: TranslationProvider; targetLang: string; apiKey?: string; model?: string; endpoint?: string }
-    ) => translateLyricsLines(lines, opts)
+      opts: {
+        provider: TranslationProvider;
+        targetLang: string;
+        apiKey?: string;
+        model?: string;
+        endpoint?: string;
+        songId?: string;
+      }
+    ) => {
+      const res = await translateLyricsLines(lines, opts);
+      if (res.ok && opts.songId && res.lines.length > 0) {
+        store.saveLyricsTranslation(opts.songId, opts.targetLang, res.lines);
+      }
+      return res;
+    }
   );
 
   ipcMain.handle('lyrics:romanize', (_e, lines: string[]) => lines.map((l) => romanizeText(l)));
@@ -824,7 +980,7 @@ function registerIpc(): void {
       const primary = song.artistNames.split(/[,&•]/)[0]?.trim();
       if (primary) known.add(primary);
     }
-    return fetchNewReleases(known, 'ID', s.language || 'id');
+    return fetchNewReleases(known, s.contentCountry || 'ID', s.language || 'id');
   });
 
   // ---- Routines, Tebak Lagu & Chords ----
@@ -836,6 +992,8 @@ function registerIpc(): void {
   );
   ipcMain.handle('chords:get', (_e, songId: string) => store.getChordSheet(songId));
   ipcMain.handle('chords:save', (_e, sheet: ChordSheet) => store.saveChordSheet(sheet));
+  ipcMain.handle('chords:getAnalysis', (_e, songId: string) => store.getChordAnalysis(songId));
+  ipcMain.handle('chords:saveAnalysis', (_e, analysis: ChordAnalysisResult) => store.saveChordAnalysis(analysis));
 
   // ---- Desktop Island (Floating Compact Always-On-Top Mini Player) ----
   ipcMain.handle('island:isOpen', () => Boolean(islandWindow && !islandWindow.isDestroyed()));

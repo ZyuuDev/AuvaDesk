@@ -1,7 +1,21 @@
 import React, { useEffect, useState } from 'react';
+import { transposeChord } from '@shared/chords';
 import { useApp } from '../context/AppContext';
 import { formatDurationSummary, formatTime } from '../utils/format';
-import { IconClose, IconHeart, IconNext, IconNote, IconPause, IconPlay, IconPrev, IconTimer } from './Icons';
+import {
+  IconClose,
+  IconHeart,
+  IconNext,
+  IconNote,
+  IconPause,
+  IconPlay,
+  IconPrev,
+  IconRadio,
+  IconRepeat,
+  IconShuffle,
+  IconTimer,
+} from './Icons';
+import { GuitarChordSvg } from './RightDrawer';
 
 export function StageOverlays() {
   const {
@@ -10,14 +24,28 @@ export function StageOverlays() {
     settings,
     copy,
     currentSong,
+    currentSongMood,
     streamInfo,
+    chorusMarks,
+    chordAnalysis,
+    analyzingChords,
+    runChordAnalysis,
     isPlaying,
     currentTime,
     duration,
+    shuffle,
+    repeat,
+    queue,
+    queueIndex,
+    playSong,
     togglePlay,
     playNext,
     playPrev,
     seekTo,
+    jumpToReff,
+    toggleShuffle,
+    cycleRepeat,
+    startRadioFor,
     likedSet,
     toggleLike,
     lyrics,
@@ -32,8 +60,10 @@ export function StageOverlays() {
     showToast,
   } = useApp();
 
+  const isId = settings.language === 'id';
   const [clock, setClock] = useState(() => new Date());
   const [newPlName, setNewPlName] = useState('');
+  const [expandedTab, setExpandedTab] = useState<'lyrics' | 'chords' | 'queue'>('lyrics');
 
   useEffect(() => {
     if (overlay !== 'ambient' && overlay !== 'night') return;
@@ -53,19 +83,57 @@ export function StageOverlays() {
 
   return (
     <>
-      {/* 1. Expanded Now Playing Stage */}
+      {/* 1. Expanded Now Playing Stage (Auvalys Desktop Atmospheric Stage) */}
       {overlay === 'expanded' && currentSong && (
         <div className="overlay-full overlay-expanded" role="dialog" aria-label={currentSong.title}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 28px' }}>
-            <span className="tanya-meta-chip">
-              {streamInfo ? `${streamInfo.codec.toUpperCase()} · ${Math.round((streamInfo.bitrateBps || 0) / 1000)} kbps` : 'AuvaDesk'}
-            </span>
-            <button type="button" className="btn-secondary" onClick={() => setOverlay('none')}>
-              <IconClose size={15} /> {copy.player.collapse}
-            </button>
+          {currentSong.thumbnailUrl && (
+            <img className="expanded-backdrop-blur" src={currentSong.thumbnailUrl} alt="" aria-hidden="true" />
+          )}
+          <div style={{ position: 'relative', zIndex: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 28px', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="tanya-meta-chip">
+                {streamInfo ? `${streamInfo.codec.toUpperCase()} · ${Math.round((streamInfo.bitrateBps || 0) / 1000)} kbps` : 'AuvaDesk'}
+              </span>
+              {(chordAnalysis?.bpm || currentSongMood?.bpm) && (
+                <span className="tanya-meta-chip">{chordAnalysis?.bpm || currentSongMood?.bpm} BPM</span>
+              )}
+              {chordAnalysis?.keyLabel && (
+                <span className="tanya-meta-chip">{chordAnalysis.keyLabel}</span>
+              )}
+              {settings.chorusMarks && chorusMarks.length > 0 && (
+                <button type="button" className="reff-pill-btn" onClick={jumpToReff}>
+                  {isId ? 'Lompat ke Reff' : 'Jump to Chorus'}
+                </button>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div className="tab-bar" role="tablist">
+                <button type="button" role="tab" aria-selected={expandedTab === 'lyrics'} className={`tab-btn${expandedTab === 'lyrics' ? ' active' : ''}`} onClick={() => setExpandedTab('lyrics')}>
+                  {copy.player.lyrics}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={expandedTab === 'chords'}
+                  className={`tab-btn${expandedTab === 'chords' ? ' active' : ''}`}
+                  onClick={() => {
+                    setExpandedTab('chords');
+                    if (!chordAnalysis && !analyzingChords) runChordAnalysis(false);
+                  }}
+                >
+                  Chord
+                </button>
+                <button type="button" role="tab" aria-selected={expandedTab === 'queue'} className={`tab-btn${expandedTab === 'queue' ? ' active' : ''}`} onClick={() => setExpandedTab('queue')}>
+                  {copy.player.queue} ({queue.length})
+                </button>
+              </div>
+              <button type="button" className="btn-secondary" onClick={() => setOverlay('none')}>
+                <IconClose size={15} /> {copy.player.collapse}
+              </button>
+            </div>
           </div>
 
-          <div className="expanded-grid">
+          <div className="expanded-grid" style={{ position: 'relative', zIndex: 2 }}>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
               {currentSong.thumbnailUrl ? (
                 <img className="expanded-art" src={currentSong.thumbnailUrl} alt={currentSong.title} />
@@ -78,58 +146,154 @@ export function StageOverlays() {
                 <h2 className="display-title" style={{ fontSize: 28 }}>{currentSong.title}</h2>
                 <p className="page-subtitle" style={{ fontSize: 15 }}>{currentSong.artistNames}</p>
               </div>
-              <div style={{ width: 'min(420px, 90%)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ width: 'min(440px, 92%)', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="seek-row">
                   <span className="time-code">{formatTime(currentTime)}</span>
-                  <input
-                    type="range"
-                    className="seek-range"
-                    min={0}
-                    max={duration || currentSong.durationSec || 100}
-                    step={0.5}
-                    value={currentTime}
-                    onChange={(e) => seekTo(parseFloat(e.target.value))}
-                    aria-label="Seek expanded player"
-                  />
+                  <div className="seek-track-wrap">
+                    <input
+                      type="range"
+                      className="seek-range"
+                      min={0}
+                      max={duration || currentSong.durationSec || 100}
+                      step={0.5}
+                      value={currentTime}
+                      onChange={(e) => seekTo(parseFloat(e.target.value))}
+                      aria-label="Seek expanded player"
+                    />
+                    {settings.chorusMarks &&
+                      (duration || currentSong.durationSec || 0) > 0 &&
+                      chorusMarks.map((ratio, idx) => {
+                        const d = duration || currentSong.durationSec || 1;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            className="chorus-dot clickable"
+                            style={{ left: `${ratio * 100}%` }}
+                            onClick={() => seekTo(ratio * d)}
+                            title={`${isId ? 'Reff' : 'Chorus'} #${idx + 1}`}
+                          />
+                        );
+                      })}
+                  </div>
                   <span className="time-code">{formatTime(duration || currentSong.durationSec)}</span>
                 </div>
-                <div className="transport-row" style={{ justifyContent: 'center', gap: 16 }}>
-                  <button type="button" className="icon-btn" onClick={() => toggleLike(currentSong)} aria-label={copy.player.like}>
-                    <IconHeart size={20} filled={likedSet.has(currentSong.id)} />
+                <div className="transport-row" style={{ justifyContent: 'center', gap: 12 }}>
+                  <button type="button" className={`icon-btn${shuffle ? ' active' : ''}`} onClick={toggleShuffle} aria-label="Shuffle">
+                    <IconShuffle size={18} />
                   </button>
                   <button type="button" className="icon-btn" onClick={playPrev} aria-label="Previous">
                     <IconPrev size={22} />
                   </button>
-                  <button type="button" className="play-disc" style={{ width: 52, height: 52 }} onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}>
+                  <button type="button" className="play-disc" style={{ width: 54, height: 54 }} onClick={togglePlay} aria-label={isPlaying ? 'Pause' : 'Play'}>
                     {isPlaying ? <IconPause size={22} /> : <IconPlay size={22} />}
                   </button>
                   <button type="button" className="icon-btn" onClick={playNext} aria-label="Next">
                     <IconNext size={22} />
                   </button>
+                  <button type="button" className={`icon-btn${repeat !== 'off' ? ' active' : ''}`} onClick={cycleRepeat} aria-label="Repeat">
+                    <IconRepeat size={18} one={repeat === 'one'} />
+                  </button>
+                  <button type="button" className={`icon-btn${likedSet.has(currentSong.id) ? ' active' : ''}`} onClick={() => toggleLike(currentSong)} aria-label={copy.player.like}>
+                    <IconHeart size={19} filled={likedSet.has(currentSong.id)} />
+                  </button>
+                  {currentSong.source === 'ytmusic' && (
+                    <button type="button" className="icon-btn" onClick={() => startRadioFor(currentSong)} title={copy.player.startRadio} aria-label={copy.player.startRadio}>
+                      <IconRadio size={18} />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
 
             <div style={{ height: '100%', maxHeight: '72vh', overflowY: 'auto', paddingRight: 16 }}>
-              {syncedLines.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: settings.lyricsLineGap }}>
-                  {syncedLines.map((line, i) => (
-                    <button
-                      key={`${line.timeMs}_${i}`}
-                      type="button"
-                      className={`lyric-line-btn${i === activeIdx ? ' active' : settings.lyricsSoftOthers ? ' soft' : ''}`}
-                      style={{ fontSize: `${settings.lyricsFontSize + 2}px` }}
-                      onClick={() => seekTo(Math.max(0, (line.timeMs - (lyrics?.timingShiftMs ?? 0)) / 1000))}
-                    >
-                      <span>{settings.romanizeMode === 'instead' && romanizedLines[i] ? romanizedLines[i] : line.text}</span>
-                      {settings.romanizeMode === 'under' && romanizedLines[i] && <span className="lyric-roman">{romanizedLines[i]}</span>}
-                      {translatedLines[i] && <span className="lyric-trans">{translatedLines[i]}</span>}
-                    </button>
-                  ))}
+              {expandedTab === 'lyrics' && (
+                syncedLines.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: settings.lyricsLineGap }}>
+                    {syncedLines.map((line, i) => (
+                      <button
+                        key={`${line.timeMs}_${i}`}
+                        type="button"
+                        className={`lyric-line-btn${i === activeIdx ? ' active' : settings.lyricsSoftOthers ? ' soft' : ''}`}
+                        style={{ fontSize: `${settings.lyricsFontSize + 2}px` }}
+                        onClick={() => seekTo(Math.max(0, (line.timeMs - (lyrics?.timingShiftMs ?? 0)) / 1000))}
+                      >
+                        <span>{settings.romanizeMode === 'instead' && romanizedLines[i] ? romanizedLines[i] : line.text}</span>
+                        {settings.romanizeMode === 'under' && romanizedLines[i] && <span className="lyric-roman">{romanizedLines[i]}</span>}
+                        {translatedLines[i] && <span className="lyric-trans">{translatedLines[i]}</span>}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="state-box">
+                    <p className="state-body" style={{ whiteSpace: 'pre-wrap' }}>{lyrics?.plain || copy.lyrics.empty}</p>
+                  </div>
+                )
+              )}
+
+              {expandedTab === 'chords' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  {analyzingChords && !chordAnalysis ? (
+                    <div className="state-box">
+                      <p className="state-body">{isId ? 'Menganalisis audio untuk mendeteksi kunci & progresi chord...' : 'Analyzing audio for musical key & chord progression...'}</p>
+                    </div>
+                  ) : chordAnalysis && chordAnalysis.segments.length > 0 ? (
+                    <>
+                      {(() => {
+                        const ms = currentTime * 1000;
+                        const active = chordAnalysis.segments.find((s) => ms >= s.startMs && ms <= s.endMs + 300) ?? chordAnalysis.segments[0];
+                        return (
+                          <div className="chord-live-spotlight">
+                            <div>
+                              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{chordAnalysis.keyLabel} · {chordAnalysis.bpm} BPM</span>
+                              <div className="chord-live-big" style={{ fontSize: 44 }}>{transposeChord(active.chord, 0)}</div>
+                            </div>
+                            <GuitarChordSvg name={active.chord} />
+                          </div>
+                        );
+                      })()}
+                      <div className="chord-timeline-strip" style={{ flexWrap: 'wrap' }}>
+                        {chordAnalysis.segments.map((seg, idx) => {
+                          const ms = currentTime * 1000;
+                          const isAct = ms >= seg.startMs && ms <= seg.endMs + 250;
+                          return (
+                            <button
+                              key={`${seg.startMs}_${idx}`}
+                              type="button"
+                              className={`chord-seg-pill${isAct ? ' active' : ''}`}
+                              onClick={() => seekTo(seg.startMs / 1000)}
+                            >
+                              <span className="chord-seg-name">{seg.chord}</span>
+                              <span className="chord-seg-time">{formatTime(seg.startMs / 1000)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="state-box">
+                      <p className="state-body">{isId ? 'Belum ada analisis chord untuk lagu ini.' : 'No chord analysis yet.'}</p>
+                      <button type="button" className="btn-primary" onClick={() => runChordAnalysis(true)}>
+                        {isId ? 'Analisis Chord dari Audio' : 'Analyze Chords from Audio'}
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div className="state-box">
-                  <p className="state-body">{lyrics?.plain || copy.lyrics.empty}</p>
+              )}
+
+              {expandedTab === 'queue' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {queue.map((song, idx) => (
+                    <div key={`${song.id}_${idx}`} className={`track-row${idx === queueIndex ? ' playing' : ''}`}>
+                      <div className="track-thumb-wrap" style={{ width: 40, height: 40 }}>
+                        {song.thumbnailUrl && <img className="track-thumb" src={song.thumbnailUrl} alt="" />}
+                      </div>
+                      <div className="track-info" role="button" tabIndex={0} onClick={() => playSong(song, queue)}>
+                        <div className="track-title">{song.title}</div>
+                        <div className="track-artist">{song.artistNames}</div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

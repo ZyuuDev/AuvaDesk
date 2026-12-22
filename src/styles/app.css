@@ -436,7 +436,7 @@ button:disabled {
   gap: 20px;
   padding: 20px;
   border-radius: var(--radius-card);
-  background: var(--surface);
+  background: linear-gradient(135deg, rgba(var(--glow-rgb), 0.14), var(--surface) 64%);
   border: 1px solid var(--border);
 }
 
@@ -586,7 +586,21 @@ button:disabled {
 .track-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+}
+
+.track-actions .icon-btn {
+  width: 30px;
+  height: 30px;
+  opacity: 0.25;
+  transition: opacity var(--dur-fast), background var(--dur-fast), color var(--dur-fast);
+}
+
+.track-actions .icon-btn.active,
+.track-row:hover .track-actions .icon-btn,
+.track-row:focus-within .track-actions .icon-btn,
+.track-row.playing .track-actions .icon-btn {
+  opacity: 1;
 }
 
 .track-dur {
@@ -1275,13 +1289,208 @@ button:disabled {
 .chorus-dot {
   position: absolute;
   top: 50%;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--accent-text);
   transform: translate(-50%, -50%);
   pointer-events: none;
-  opacity: 0.75;
+  opacity: 0.85;
+}
+
+.chorus-dot.clickable {
+  pointer-events: auto;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--bg);
+  background: var(--accent-text);
+  z-index: 3;
+  transition: transform var(--dur-fast) var(--ease-snappy), box-shadow var(--dur-fast);
+}
+
+.chorus-dot.clickable:hover {
+  transform: translate(-50%, -50%) scale(1.45);
+  box-shadow: 0 0 10px rgba(var(--glow-rgb), 0.7);
+}
+
+.reff-pill-btn {
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid rgba(var(--glow-rgb), 0.35);
+  transition: background var(--dur-fast), transform var(--dur-fast);
+}
+
+.reff-pill-btn:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  transform: translateY(-1px);
+}
+
+/* Auvalys Desktop Instant Mood Mix Grid */
+.mood-mix-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mood-mix-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 15px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mix-tone, var(--accent)) 22%, var(--surface)),
+    var(--surface) 78%
+  );
+  border: 1px solid var(--border);
+  text-align: left;
+  transition: transform var(--dur-fast) var(--ease-snappy), border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+
+.mood-mix-card:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--mix-tone, var(--accent)) 55%, transparent);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+}
+
+.mood-mix-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.mood-mix-sub {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+/* Auvalys Instrumental Pause Dots (lys_dots) */
+.instrumental-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  align-self: flex-start;
+}
+
+.instrumental-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-text);
+  animation: dotWave 1.25s infinite ease-in-out;
+}
+
+.instrumental-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.instrumental-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes dotWave {
+  0%, 80%, 100% { transform: scale(0.6); opacity: 0.35; }
+  40% { transform: scale(1.15); opacity: 1; }
+}
+
+/* AuvalysChord Live Spotlight & Synced Timeline */
+.chord-live-spotlight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, var(--accent-soft), var(--surface) 75%);
+  border: 1px solid rgba(var(--glow-rgb), 0.32);
+}
+
+.chord-live-big {
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--accent-text);
+}
+
+.chord-timeline-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+}
+
+.chord-seg-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 52px;
+  padding: 7px 9px;
+  border-radius: var(--radius-ctrl);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  transition: all var(--dur-fast) var(--ease-snappy);
+}
+
+.chord-seg-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.chord-seg-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+
+.chord-seg-name {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.chord-seg-pill.active .chord-seg-name {
+  color: var(--accent-text);
+}
+
+.chord-seg-time {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+/* Auvalys Atmospheric Blurred Cover Backdrop for Expanded Player */
+.expanded-backdrop-blur {
+  position: absolute;
+  inset: -40px;
+  width: calc(100% + 80px);
+  height: calc(100% + 80px);
+  object-fit: cover;
+  filter: blur(72px) saturate(1.35);
+  opacity: 0.22;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .player-right {
@@ -1309,7 +1518,7 @@ button:disabled {
 }
 
 .overlay-expanded {
-  background: radial-gradient(65% 65% at 28% 35%, rgba(var(--glow-rgb), 0.24), var(--bg) 72%);
+  background: radial-gradient(65% 65% at 28% 35%, rgba(var(--glow-rgb), 0.24), transparent 72%), var(--bg);
 }
 
 .expanded-grid {
@@ -1351,7 +1560,7 @@ button:disabled {
 
 .overlay-ambient {
   inset: 0;
-  background: radial-gradient(60% 60% at 50% 42%, rgba(var(--glow-rgb), 0.28), #09090b 75%);
+  background: radial-gradient(60% 60% at 50% 42%, rgba(var(--glow-rgb), 0.28), transparent 75%), #09090b;
   color: #f4f4f6;
   align-items: center;
   justify-content: center;
@@ -1504,6 +1713,9 @@ button:disabled {
   }
   .quick-picks-grid {
     grid-template-columns: 1fr;
+  }
+  .mood-mix-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .right-drawer {
     position: absolute;

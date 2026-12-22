@@ -4,6 +4,8 @@ import { useApp } from '../context/AppContext';
 import { IconNote, IconPlay, IconSearch, IconTanya } from '../components/Icons';
 import { TrackRow } from '../components/TrackRow';
 
+type SearchFilter = 'all' | 'songs' | 'albums' | 'artists' | 'playlists';
+
 export function SearchView() {
   const {
     settings,
@@ -17,7 +19,9 @@ export function SearchView() {
     showToast,
   } = useApp();
 
+  const isId = settings.language === 'id';
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<SearchFilter>('all');
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
@@ -28,6 +32,7 @@ export function SearchView() {
     const q = rawQ.trim();
     if (!q) return;
     setQuery(q);
+    setFilter('all');
     setSuggestions([]);
     setOpenCol(null);
     setSearching(true);
@@ -71,7 +76,7 @@ export function SearchView() {
       const col = await window.auva.getCollectionTracks(item.browseId);
       setOpenCol({ title: col.title || item.title, songs: col.songs });
     } catch {
-      showToast(settings.language === 'id' ? 'Gagal memuat koleksi.' : 'Failed to open collection.');
+      showToast(isId ? 'Gagal memuat koleksi.' : 'Failed to open collection.');
     }
   };
 
@@ -84,6 +89,11 @@ export function SearchView() {
     tanyaPreview.intent !== 'UNKNOWN' &&
     tanyaPreview.confidence >= 0.45 &&
     !(exactSongMatch && (tanyaPreview.intent === 'CONTROL' || tanyaPreview.intent === 'FIND_BY_LYRICS'));
+
+  const showSongs = (filter === 'all' || filter === 'songs') && (result?.songs.length ?? 0) > 0;
+  const showAlbums = (filter === 'all' || filter === 'albums') && (result?.albums.length ?? 0) > 0;
+  const showArtists = (filter === 'all' || filter === 'artists') && (result?.artists.length ?? 0) > 0;
+  const showPlaylists = (filter === 'all' || filter === 'playlists') && (result?.playlists.length ?? 0) > 0;
 
   return (
     <div className="stage-inner">
@@ -151,7 +161,7 @@ export function SearchView() {
             </div>
           </div>
           <p className="tanya-reply">
-            {settings.language === 'id' ? tanyaPreview.replyId : tanyaPreview.replyEn}
+            {isId ? tanyaPreview.replyId : tanyaPreview.replyEn}
           </p>
           {tanyaPreview.action.type !== 'none' && (
             <div>
@@ -231,31 +241,58 @@ export function SearchView() {
         </div>
       )}
 
-      {/* Search Results */}
+      {/* Search Results with Auvalys Category Filter Tabs */}
       {result && !searching && !result.error && (
         <>
-          {result.songs.length === 0 && result.albums.length === 0 && result.playlists.length === 0 ? (
+          {result.songs.length === 0 && result.albums.length === 0 && result.artists.length === 0 && result.playlists.length === 0 ? (
             <div className="state-box">
               <p className="state-title">{copy.search.noResults}</p>
             </div>
           ) : (
             <>
-              {result.songs.length > 0 && (
+              <div className="tab-bar" role="tablist" style={{ alignSelf: 'flex-start' }}>
+                {(
+                  [
+                    ['all', isId ? 'Semua' : 'All'],
+                    ['songs', `${copy.search.songs} (${result.songs.length})`],
+                    ['albums', `${copy.search.albums} (${result.albums.length})`],
+                    ['artists', `${copy.search.artists} (${result.artists.length})`],
+                    ['playlists', `${copy.search.playlists} (${result.playlists.length})`],
+                  ] as Array<[SearchFilter, string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === id}
+                    className={`tab-btn${filter === id ? ' active' : ''}`}
+                    onClick={() => setFilter(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {showSongs && (
                 <section>
                   <div className="section-header">
                     <h2 className="section-title">
                       {copy.search.songs} ({result.songs.length})
                     </h2>
+                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                      {isId ? 'Klik lagu untuk memutar + Radio Pintar (bebas nyasar ke DJ)' : 'Click a track to play with mood-matched Smart Radio'}
+                    </span>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {/* Intentionally omit queueContext so clicking a song triggers Smart Radio instead of queuing raw search results! */}
                     {result.songs.map((song) => (
-                      <TrackRow key={song.id} song={song} queueContext={result.songs} />
+                      <TrackRow key={song.id} song={song} />
                     ))}
                   </div>
                 </section>
               )}
 
-              {result.albums.length > 0 && (
+              {showAlbums && (
                 <section>
                   <div className="section-header">
                     <h2 className="section-title">{copy.search.albums}</h2>
@@ -278,23 +315,46 @@ export function SearchView() {
                 </section>
               )}
 
-              {result.playlists.length > 0 && (
+              {showArtists && (
+                <section>
+                  <div className="section-header">
+                    <h2 className="section-title">{copy.search.artists}</h2>
+                  </div>
+                  <div className="shelf-scroll">
+                    {result.artists.map((ar) => (
+                      <button key={ar.id} type="button" className="media-card" onClick={() => openShelfItem(ar)}>
+                        {ar.thumbnailUrl ? (
+                          <img className="media-card-art" style={{ borderRadius: '50%' }} src={ar.thumbnailUrl} alt="" />
+                        ) : (
+                          <div className="media-card-art" style={{ borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <IconNote size={26} />
+                          </div>
+                        )}
+                        <div className="media-card-title">{ar.title}</div>
+                        <div className="media-card-sub">{ar.subtitle}</div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {showPlaylists && (
                 <section>
                   <div className="section-header">
                     <h2 className="section-title">{copy.search.playlists}</h2>
                   </div>
                   <div className="shelf-scroll">
-                    {result.playlists.map((p) => (
-                      <button key={p.id} type="button" className="media-card" onClick={() => openShelfItem(p)}>
-                        {p.thumbnailUrl ? (
-                          <img className="media-card-art" src={p.thumbnailUrl} alt="" />
+                    {result.playlists.map((pl) => (
+                      <button key={pl.id} type="button" className="media-card" onClick={() => openShelfItem(pl)}>
+                        {pl.thumbnailUrl ? (
+                          <img className="media-card-art" src={pl.thumbnailUrl} alt="" />
                         ) : (
                           <div className="media-card-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <IconNote size={26} />
                           </div>
                         )}
-                        <div className="media-card-title">{p.title}</div>
-                        <div className="media-card-sub">{p.subtitle}</div>
+                        <div className="media-card-title">{pl.title}</div>
+                        <div className="media-card-sub">{pl.subtitle}</div>
                       </button>
                     ))}
                   </div>

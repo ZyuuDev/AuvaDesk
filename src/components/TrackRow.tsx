@@ -2,7 +2,19 @@ import React from 'react';
 import type { Song } from '@shared/types';
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
-import { IconCheck, IconDownload, IconHeart, IconNote, IconPause, IconPlay, IconPlus, IconQueue, IconRadio } from './Icons';
+import {
+  IconBan,
+  IconCheck,
+  IconDownload,
+  IconHeart,
+  IconNote,
+  IconPause,
+  IconPlay,
+  IconPlayNext,
+  IconPlus,
+  IconQueue,
+  IconRadio,
+} from './Icons';
 
 interface TrackRowProps {
   song: Song;
@@ -12,15 +24,19 @@ interface TrackRowProps {
 
 export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
   const {
+    settings,
     currentSong,
     isPlaying,
     playSong,
     togglePlay,
     likedSet,
+    blockedSet,
     downloadedSet,
     downloadSong,
     toggleLike,
+    toggleBlockSong,
     addToQueue,
+    playNextInQueue,
     startRadioFor,
     setPlaylistPickerSong,
     copy,
@@ -28,12 +44,15 @@ export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
 
   const isCurrent = currentSong?.id === song.id;
   const isLiked = likedSet.has(song.id);
+  const isBlocked = blockedSet.has(song.id);
   const isDownloaded = downloadedSet.has(song.id);
+  const isId = settings.language === 'id';
 
   const handlePlay = () => {
     if (isCurrent) {
       togglePlay();
     } else {
+      // When queueContext is omitted (Search, Quick Picks, Charts), playSong uses Auvalys Smart Radio!
       playSong(song, queueContext);
     }
   };
@@ -93,6 +112,15 @@ export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
         <button
           type="button"
           className="icon-btn"
+          onClick={() => playNextInQueue(song)}
+          title={isId ? 'Putar berikutnya' : 'Play next'}
+          aria-label={isId ? 'Putar berikutnya' : 'Play next'}
+        >
+          <IconPlayNext size={15} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
           onClick={() => addToQueue(song)}
           title={copy.player.addQueue}
           aria-label={copy.player.addQueue}
@@ -130,6 +158,17 @@ export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
         >
           <IconPlus size={15} />
         </button>
+        {song.source === 'ytmusic' && (
+          <button
+            type="button"
+            className={`icon-btn${isBlocked ? ' active' : ''}`}
+            onClick={() => toggleBlockSong(song)}
+            title={isId ? 'Blokir dari radio otomatis' : 'Block from smart radio'}
+            aria-label={isId ? 'Blokir lagu' : 'Block song'}
+          >
+            <IconBan size={14} />
+          </button>
+        )}
         {trailingExtra}
         {song.durationSec != null && <span className="track-dur">{formatTime(song.durationSec)}</span>}
       </div>

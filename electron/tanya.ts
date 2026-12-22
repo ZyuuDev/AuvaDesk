@@ -351,32 +351,122 @@ export class TanyaEngine {
     const problemMatch = intent === 'TROUBLESHOOT' ? this.matchProblem(clean) : null;
     const low = clean.toLowerCase();
 
-    // Refine intent when strong deterministic setting/navigation keywords exist
+    // Refine intent when strong deterministic Auvalys-parity commands exist
     let finalIntent = intent;
+    if (/(ke reff|lompat ke reff|bagian reff|jump to chorus|skip to chorus|ke chorus)/i.test(low)) {
+      return {
+        query: clean,
+        intent: 'CONTROL',
+        confidence: 0.98,
+        topIntents,
+        replyId: 'Melompat ke bagian Reff lagu yang sedang diputar.',
+        replyEn: 'Jumping to the chorus of the active song.',
+        action: { type: 'jump_to_reff' },
+        featureMatches,
+        problemMatch: null,
+        inferenceMs: Math.round((performance.now() - t0) * 100) / 100,
+      };
+    }
+    if (/(timer tidur|sleep timer|matikan musik dalam|berhenti dalam)\s*(\d{1,3}|akhir lagu)?/i.test(low)) {
+      const mNum = low.match(/(\d{1,3})/);
+      const mins = /(akhir lagu|end of song)/i.test(low) ? 'end' : mNum ? Math.max(1, Math.min(180, parseInt(mNum[1], 10))) : 30;
+      return {
+        query: clean,
+        intent: 'SETTING_SET',
+        confidence: 0.96,
+        topIntents,
+        replyId: mins === 'end' ? 'Timer tidur diatur berhenti di akhir lagu ini.' : `Timer tidur diatur ke ${mins} menit (dengan fade-out halus).`,
+        replyEn: mins === 'end' ? 'Sleep timer set to stop at end of this song.' : `Sleep timer set to ${mins} minutes (with gentle fade-out).`,
+        action: { type: 'set_sleep_timer', payload: { minutes: mins } },
+        featureMatches,
+        problemMatch: null,
+        inferenceMs: Math.round((performance.now() - t0) * 100) / 100,
+      };
+    }
+    if (/(blokir lagu|jangan putar lagu ini|sembunyikan lagu ini|block song|block this)/i.test(low)) {
+      return {
+        query: clean,
+        intent: 'CONTROL',
+        confidence: 0.95,
+        topIntents,
+        replyId: 'Memblokir lagu ini agar tidak muncul lagi di radio otomatis dan melewati ke lagu berikutnya.',
+        replyEn: 'Blocking this song from future radio queues and skipping to the next track.',
+        action: { type: 'block_current' },
+        featureMatches,
+        problemMatch: null,
+        inferenceMs: Math.round((performance.now() - t0) * 100) / 100,
+      };
+    }
+    if (/(radio lagu ini|mulai radio|lagu serupa|start radio|similar songs)/i.test(low)) {
+      return {
+        query: clean,
+        intent: 'PLAY',
+        confidence: 0.95,
+        topIntents,
+        replyId: 'Memulai Radio pintar dengan mood dan ritme yang cocok dengan lagu sekarang.',
+        replyEn: 'Starting smart radio matching the current song mood and rhythm.',
+        action: { type: 'start_radio' },
+        featureMatches,
+        problemMatch: null,
+        inferenceMs: Math.round((performance.now() - t0) * 100) / 100,
+      };
+    }
+    if (/(buka chord|lihat chord|kunci gitar|open chord|show chord)/i.test(low)) {
+      return {
+        query: clean,
+        intent: 'FIND_FEATURE',
+        confidence: 0.95,
+        topIntents,
+        replyId: 'Membuka panel Analisis Chord & Kunci Gitar.',
+        replyEn: 'Opening the Audio Chord Analysis & Guitar Chords panel.',
+        action: { type: 'open_chords' },
+        featureMatches,
+        problemMatch: null,
+        inferenceMs: Math.round((performance.now() - t0) * 100) / 100,
+      };
+    }
+
     if (
       intent === 'UNKNOWN' &&
-      /(ganti bahasa|bahasa inggris|bahasa indonesia|dark mode|light mode|hitam pekat|tema gelap|tema terang)/i.test(low)
+      /(ganti bahasa|bahasa inggris|bahasa indonesia|dark mode|light mode|hitam pekat|tema gelap|tema terang|autoplay|smart shuffle)/i.test(low)
     ) {
       finalIntent = 'SETTING_SET';
     } else if (intent === 'UNKNOWN' && featureMatches.length > 0 && /(buka|cari|dimana|di mana|equalizer|eq|pengaturan|lirik|statistik|kilas balik)/i.test(low)) {
       finalIntent = 'FIND_FEATURE';
     }
 
+    const detectMoodPreset = (txt: string): 'sad' | 'calm' | 'focus' | 'energetic' | 'night' | 'nostalgia' | null => {
+      if (/(galau|sedih|ambyar|patah hati|sad|heartbreak|ballad)/i.test(txt)) return 'sad';
+      if (/(santai|akustik|tenang|chill|calm|acoustic|senja|hujan)/i.test(txt)) return 'calm';
+      if (/(fokus|belajar|kerja|lofi|lo-fi|study|focus|instrumental)/i.test(txt)) return 'focus';
+      if (/(semangat|ceria|olahraga|workout|upbeat|energetic|happy)/i.test(txt)) return 'energetic';
+      if (/(malam|tidur|begadang|night|midnight|late night)/i.test(txt)) return 'night';
+      if (/(nostalgia|2000an|jadul|lawas|klasik|throwback)/i.test(txt)) return 'nostalgia';
+      return null;
+    };
+
     let action: TanyaAction = { type: 'none' };
-    let replyId = 'Maaf, aku belum menangkap maksudnya. Coba tanyakan tentang pemutaran lagu, pengaturan, equalizer, atau lirik.';
-    let replyEn = 'Sorry, I did not catch that. Try asking to play a song, change a setting, open the equalizer, or fix lyrics.';
+    let replyId = 'Maaf, aku belum menangkap maksudnya. Coba tanyakan tentang pemutaran lagu, mix mood, pengaturan, equalizer, chord, atau lirik.';
+    let replyEn = 'Sorry, I did not catch that. Try asking to play a song, start a mood mix, change a setting, open the equalizer, chords, or lyrics.';
 
     if (finalIntent === 'PLAY') {
       const songQuery = clean
         .replace(/^(tolong\s+)?(putar|putarin|play|stel|setel|nyalain|dengerin|dengarkan|mainkan)\s+(lagu\s+|musik\s+)?/i, '')
         .trim();
-      action = { type: 'play_query', payload: { query: songQuery || clean } };
-      replyId = songQuery
-        ? `Mencari dan memutar "${songQuery}" dari YouTube Music atau pustaka lokal.`
-        : 'Memulai pemutaran musik untuk kamu.';
-      replyEn = songQuery
-        ? `Searching and playing "${songQuery}" from YouTube Music or your local library.`
-        : 'Starting music playback for you.';
+      const moodPreset = detectMoodPreset(songQuery || low);
+      if (moodPreset && songQuery.split(/\s+/).length <= 4) {
+        action = { type: 'make_mood_mix', payload: { mood: moodPreset, saveAsPlaylist: false } };
+        replyId = `Meracik dan memutar mix mood ${moodPreset} yang ritmenya serasi tanpa gangguan DJ/remix.`;
+        replyEn = `Building and playing a rhythm-matched ${moodPreset} mood mix.`;
+      } else {
+        action = { type: 'play_query', payload: { query: songQuery || clean } };
+        replyId = songQuery
+          ? `Memutar "${songQuery}" dengan Radio pintar yang menjaga mood dan ritme tetap nyambung.`
+          : 'Memulai pemutaran musik untuk kamu.';
+        replyEn = songQuery
+          ? `Playing "${songQuery}" with mood-matched smart radio.`
+          : 'Starting music playback for you.';
+      }
     } else if (finalIntent === 'CONTROL') {
       let cmd: 'toggle' | 'pause' | 'play' | 'next' | 'prev' | 'shuffle' | 'repeat' = 'toggle';
       if (/(jeda|pause|berhenti|stop)/i.test(low)) cmd = 'pause';
@@ -457,13 +547,32 @@ export class TanyaEngine {
       action = { type: 'sync_lyrics', payload: { deltaMs: shift } };
       replyId = `Membuka panel lirik dan menggeser sinkronisasi ${shift > 0 ? '+' : ''}${shift} ms.`;
       replyEn = `Opening lyrics and shifting sync timing by ${shift > 0 ? '+' : ''}${shift} ms.`;
-    } else if (finalIntent === 'MAKE_PLAYLIST') {
+    } else if (finalIntent === 'MAKE_PLAYLIST' || finalIntent === 'REFINE') {
       const name = clean
-        .replace(/^(buat|bikin|create|make)\s+(playlist\s+|daftar putar\s+)?/i, '')
+        .replace(/^(tolong\s+)?(buat|bikin|racik|create|make)\s+(playlist\s+|mix\s+|daftar putar\s+)?/i, '')
         .trim() || 'Racikan Tanya';
-      action = { type: 'create_playlist', payload: { title: name } };
-      replyId = `Membuat playlist baru "${name}" di Pustaka kamu.`;
-      replyEn = `Creating a new playlist "${name}" in your Library.`;
+      const moodPreset = detectMoodPreset(name);
+      if (moodPreset) {
+        action = { type: 'make_mood_mix', payload: { mood: moodPreset, title: name, saveAsPlaylist: true } };
+        replyId = `Meracik playlist "${name}" berisi lagu-lagu ${moodPreset} yang ritme & mood-nya cocok.`;
+        replyEn = `Building playlist "${name}" with rhythm-matched ${moodPreset} tracks.`;
+      } else {
+        action = { type: 'create_playlist', payload: { title: name, seedQuery: name } };
+        replyId = `Membuat dan mengisi playlist "${name}" di Pustaka kamu.`;
+        replyEn = `Creating and populating playlist "${name}" in your Library.`;
+      }
+    } else if (finalIntent === 'DOWNLOAD') {
+      action = { type: 'download_current' };
+      replyId = 'Mengunduh lagu yang sedang diputar ke penyimpanan offline.';
+      replyEn = 'Downloading the active track for offline listening.';
+    } else if (finalIntent === 'NOW_PLAYING_INFO') {
+      action = { type: 'now_playing_info' };
+      replyId = 'Menampilkan detail lagu, kualitas audio, mood, dan BPM yang sedang diputar.';
+      replyEn = 'Showing active track info, audio quality, mood, and BPM.';
+    } else if (finalIntent === 'ROUTINE') {
+      action = { type: 'create_routine', payload: { sentence: clean } };
+      replyId = 'Menyiapkan rutinitas musik sesuai jadwal yang kamu sebutkan.';
+      replyEn = 'Setting up a music routine from your request.';
     } else if (finalIntent === 'STATS') {
       action = { type: 'navigate', payload: { tab: 'you' } };
       replyId = 'Membuka statistik dengar, streak, dan Kilas Balik kamu.';
@@ -483,15 +592,24 @@ export class TanyaEngine {
     } else if (finalIntent === 'WHO_ARE_YOU' || finalIntent === 'ABOUT_APP') {
       replyId = 'Aku Tanya Auva di AuvaDesk. Model ONNX intent ini berjalan sepenuhnya lokal di komputer kamu tanpa mengirim pertanyaan ke server mana pun.';
       replyEn = 'I am Ask Auva in AuvaDesk. This ONNX intent model runs completely locally on your computer without sending your queries to any server.';
+    } else if (finalIntent === 'ABOUT_DEV' || finalIntent === 'SUPPORT_DEV') {
+      replyId = 'AuvaDesk dikembangkan untuk menghadirkan pengalaman musik desktop berkelas studio dengan DSP, MoodBook, analisis chord audio, dan asisten lokal Tanya Auva.';
+      replyEn = 'AuvaDesk brings a studio-grade desktop music experience with DSP, MoodBook, audio chord analysis, and local Ask Auva.';
     } else if (finalIntent === 'GREETING') {
-      replyId = 'Halo! Mau putar lagu apa, atur suara, atau cari fitur di AuvaDesk?';
-      replyEn = 'Hello! What would you like to play, tune, or find in AuvaDesk?';
+      replyId = 'Halo! Mau putar lagu, racik mix galau/santai, lompat ke reff, atau cek chord di AuvaDesk?';
+      replyEn = 'Hello! What would you like to play, mix, tune, or find in AuvaDesk?';
     } else if (finalIntent === 'THANKS') {
-      replyId = 'Sama-sama! Selamat mendengarkan musik.';
-      replyEn = 'You are welcome! Enjoy your music.';
+      replyId = 'Sama-sama! Selamat mendengarkan musik di AuvaDesk.';
+      replyEn = 'You are welcome! Enjoy your music on AuvaDesk.';
+    } else if (finalIntent === 'BYE') {
+      replyId = 'Sampai jumpa! Musik tetap siap kapan pun kamu kembali.';
+      replyEn = 'See you soon! Your music is ready whenever you return.';
+    } else if (finalIntent === 'SMALLTALK') {
+      replyId = 'Siap menemani dengar musik! Coba bilang "putar lagu santai", "ke reff", atau "timer tidur 30 menit".';
+      replyEn = 'Always here for your listening session! Try "play calm mix", "jump to chorus", or "sleep timer 30 minutes".';
     } else if (finalIntent === 'HELP') {
-      replyId = 'Kamu bisa suruh aku: putar lagu ("putar lagu tulus"), atur volume ("volume 60%"), ubah tema ("nyalakan hitam pekat"), buka equalizer, buat playlist, atau bantu masalah lirik.';
-      replyEn = 'You can ask me to play a song ("play tulus"), adjust volume ("volume 60%"), change theme ("turn on pure black"), open the equalizer, create a playlist, or troubleshoot lyrics.';
+      replyId = 'Kamu bisa suruh aku: "putar lagu tulus", "buat playlist galau", "ke reff", "unduh lagu ini", "timer tidur 30 menit", "blokir lagu ini", "buka chord", atau "nyalakan hitam pekat".';
+      replyEn = 'You can ask me: "play tulus", "make a sad playlist", "jump to chorus", "download this song", "sleep timer 30 minutes", "block this song", "open chords", or "turn on pure black".';
     } else if (finalIntent === 'FIND_BY_LYRICS') {
       action = { type: 'play_query', payload: { query: clean, searchOnly: true } };
       replyId = `Mencari lagu yang cocok dengan potongan lirik "${clean}".`;

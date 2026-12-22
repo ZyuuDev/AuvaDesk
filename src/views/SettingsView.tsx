@@ -601,6 +601,108 @@ export function SettingsView() {
                   onChange={(v) => updateSettings({ eq: { ...settings.eq, loudnessNormalize: v } })}
                 />
               </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Autoplay Radio Pintar (Mood & Ritme)' : 'Smart Mood & Rhythm Autoplay'}</div>
+                  <div className="setting-desc">
+                    {isId
+                      ? 'Melanjutkan musik otomatis yang ritme & mood-nya cocok tanpa nyasar ke DJ/remix saat lagu sedih.'
+                      : 'Automatically continues with rhythm & mood-matched tracks without jarring DJ/remix clashes.'}
+                  </div>
+                </div>
+                <Toggle
+                  checked={settings.autoplay !== false}
+                  label="Smart Autoplay"
+                  onChange={(v) => updateSettings({ autoplay: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Smart Shuffle (Jaga Alur Mood)' : 'Smart Shuffle (Mood-Aware)'}</div>
+                  <div className="setting-desc">
+                    {isId
+                      ? 'Mengacak antrean sambil menjaga transisi energi/BPM halus dan menghindari artis sama berurutan.'
+                      : 'Shuffles smoothly by energy/BPM while avoiding back-to-back repeats from the same artist.'}
+                  </div>
+                </div>
+                <Toggle
+                  checked={settings.smartShuffle !== false}
+                  label="Smart Shuffle"
+                  onChange={(v) => updateSettings({ smartShuffle: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Pulihkan antrean saat aplikasi dibuka' : 'Restore queue on startup'}</div>
+                  <div className="setting-desc">
+                    {isId ? 'Menyimpan daftar putar dan lagu terakhir saat AuvaDesk ditutup.' : 'Remembers your queue and last song across restarts.'}
+                  </div>
+                </div>
+                <Toggle
+                  checked={settings.restoreQueue !== false}
+                  label="Restore queue"
+                  onChange={(v) => updateSettings({ restoreQueue: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Cegah lagu duplikat di antrean' : 'Keep queue unique'}</div>
+                </div>
+                <Toggle
+                  checked={settings.queueUnique !== false}
+                  label="Queue unique"
+                  onChange={(v) => updateSettings({ queueUnique: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Fade-out halus pada Timer Tidur' : 'Gentle fade-out on Sleep Timer'}</div>
+                  <div className="setting-desc">
+                    {isId ? 'Menurunkan volume perlahan 10 detik terakhir sebelum musik berhenti.' : 'Gradually fades volume over the final 10 seconds before pausing.'}
+                  </div>
+                </div>
+                <Toggle
+                  checked={settings.sleepFadeOut !== false}
+                  label="Sleep timer fade out"
+                  onChange={(v) => updateSettings({ sleepFadeOut: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Sembunyikan lagu eksplisit' : 'Hide explicit tracks'}</div>
+                </div>
+                <Toggle
+                  checked={Boolean(settings.hideExplicit)}
+                  label="Hide explicit"
+                  onChange={(v) => updateSettings({ hideExplicit: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Negara katalog musik' : 'Music catalog country'}</div>
+                </div>
+                <select
+                  className="select-input"
+                  value={settings.contentCountry || 'ID'}
+                  onChange={(e) => updateSettings({ contentCountry: e.target.value })}
+                  aria-label="Content country"
+                >
+                  <option value="ID">Indonesia (ID)</option>
+                  <option value="US">United States (US)</option>
+                  <option value="JP">Japan (JP)</option>
+                  <option value="KR">South Korea (KR)</option>
+                  <option value="GB">United Kingdom (GB)</option>
+                  <option value="MY">Malaysia (MY)</option>
+                  <option value="SG">Singapore (SG)</option>
+                </select>
+              </div>
             </>
           )}
 
@@ -629,6 +731,28 @@ export function SettingsView() {
                   checked={settings.lyricsSoftOthers}
                   label={copy.settings.lyricsSoft}
                   onChange={(v) => updateSettings({ lyricsSoftOthers: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Titik jeda saat instrumental' : 'Dots during instrumental pauses'}</div>
+                </div>
+                <Toggle
+                  checked={settings.lyricsDotsInPauses !== false}
+                  label="Instrumental dots"
+                  onChange={(v) => updateSettings({ lyricsDotsInPauses: v })}
+                />
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">{isId ? 'Terjemahkan lirik otomatis saat ganti lagu' : 'Auto-translate lyrics on track change'}</div>
+                </div>
+                <Toggle
+                  checked={Boolean(settings.translationEnabled)}
+                  label="Auto translate lyrics"
+                  onChange={(v) => updateSettings({ translationEnabled: v })}
                 />
               </div>
 
@@ -665,6 +789,8 @@ export function SettingsView() {
                   <option value="free">Gratis / Free (Google Translate)</option>
                   <option value="gemini">Google Gemini (API Key)</option>
                   <option value="openai">OpenAI (API Key)</option>
+                  <option value="anthropic">Anthropic Claude (API Key)</option>
+                  <option value="xai">xAI Grok (API Key)</option>
                   <option value="deepl">DeepL (API Key)</option>
                   <option value="openrouter">OpenRouter (API Key)</option>
                 </select>

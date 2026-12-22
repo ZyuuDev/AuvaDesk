@@ -37,6 +37,8 @@ export class AudioDspEngine {
   private fadeGain: GainNode | null = null;
   private attachedEl: HTMLAudioElement | null = null;
   private freqBuf = new Uint8Array(128);
+  private prevFreqBuf = new Uint8Array(128);
+  private timeBuf = new Float32Array(256);
   private currentLoudnessDb: number | null = null;
   private currentEq: EqConfig | null = null;
 
@@ -98,6 +100,8 @@ export class AudioDspEngine {
     analyser.smoothingTimeConstant = 0.78;
     this.analyser = analyser;
     this.freqBuf = new Uint8Array(analyser.frequencyBinCount);
+    this.prevFreqBuf = new Uint8Array(analyser.frequencyBinCount);
+    this.timeBuf = new Float32Array(analyser.fftSize);
 
     const fadeGain = ctx.createGain();
     fadeGain.gain.value = 1;
@@ -216,6 +220,56 @@ export class AudioDspEngine {
       out.push(sum / ((end - start) * 255));
     }
     return out;
+  }
+
+  sampleLiveMoodFrame(): {
+    energy: number;
+    bassShare: number;
+    brightShare: number;
+    flux: number;
+    levelDb: number;
+  } | null {
+    if (!this.analyser || !this.ctx) return null;
+    this.analyser.getByteFrequencyData(this.freqBuf);
+    this.analyser.getFloatTimeDomainData(this.timeBuf);
+
+    let sq = 0;
+    for (let i = 0; i < this.timeBuf.length; i++) {
+      sq += this.timeBuf[i] * this.timeBuf[i];
+    }
+    const rms = Math.sqrt(sq / this.timeBuf.length);
+    const levelDb = rms > 1e-6 ? 20 * Math.log10(rms) : -60;
+
+    // Bin resolution = sampleRate / fftSize (~187 Hz per bin at 48kHz / 256)
+    const binHz = this.ctx.sampleRate / this.analyser.fftSize;
+    let totalSpec = 0;
+    let bassSpec = 0;
+    let brightSpec = 0;
+    let flux = 0;
+
+    for (let i = 1; i < this.freqBuf.length; i++) {
+      const mag = this.freqBuf[i] / 255;
+      const prev = this.prevFreqBuf[i] / 255;
+      const hz = i * binHz;
+      totalSpec += mag;
+      if (hz <= 380) bassSpec += mag;
+      if (hz >= 2600) brightSpec += mag;
+      if (mag > prev) flux += mag - prev;
+      this.prevFreqBuf[i] = this.freqBuf[i];
+    }
+
+    const energy = Math.min(1, rms * 2.4 + (totalSpec / this.freqBuf.length) * 0.65);
+    const bassShare = totalSpec > 0.01 ? bassSpec / totalSpec : 0.25;
+    const brightShare = totalSpec > 0.01 ? brightSpec / totalSpec : 0.25;
+    const normFlux = flux / Math.max(1, this.freqBuf.length * 0.28);
+
+    return {
+      energy: Math.max(0, Math.min(1, energy)),
+      bassShare: Math.max(0, Math.min(1, bassShare)),
+      brightShare: Math.max(0, Math.min(1, brightShare)),
+      flux: Math.max(0, Math.min(1, normFlux)),
+      levelDb,
+    };
   }
 }
 

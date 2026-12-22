@@ -20,12 +20,35 @@ import {
   IconVolume,
 } from './Icons';
 
+const VIBE_LABELS_ID: Record<string, string> = {
+  sad: 'Galau',
+  calm: 'Tenang',
+  religious: 'Religi',
+  mid: 'Seimbang',
+  energetic: 'Semangat',
+  dj_remix: 'Remix/DJ',
+  heavy: 'Keras',
+};
+
+const VIBE_LABELS_EN: Record<string, string> = {
+  sad: 'Melancholy',
+  calm: 'Calm',
+  religious: 'Devotional',
+  mid: 'Balanced',
+  energetic: 'Upbeat',
+  dj_remix: 'Remix/DJ',
+  heavy: 'Heavy',
+};
+
 export function PlayerBar() {
   const {
     settings,
     copy,
     currentSong,
+    currentSongMood,
     streamInfo,
+    chorusMarks,
+    chordAnalysis,
     isPlaying,
     isLoadingStream,
     streamError,
@@ -35,6 +58,7 @@ export function PlayerBar() {
     muted,
     shuffle,
     repeat,
+    radioLoading,
     rightPanel,
     setRightPanel,
     setOverlay,
@@ -44,6 +68,7 @@ export function PlayerBar() {
     playNext,
     playPrev,
     seekTo,
+    jumpToReff,
     setVolumePct,
     toggleMute,
     toggleShuffle,
@@ -53,12 +78,17 @@ export function PlayerBar() {
     retryStream,
   } = useApp();
 
+  const isId = settings.language === 'id';
   const isLiked = currentSong ? likedSet.has(currentSong.id) : false;
   const maxDur = duration > 0 ? duration : currentSong?.durationSec ?? 0;
+  const liveBpm = chordAnalysis?.bpm ?? currentSongMood?.bpm ?? null;
+  const vibeTag = currentSongMood?.styleTag
+    ? (isId ? VIBE_LABELS_ID[currentSongMood.styleTag] : VIBE_LABELS_EN[currentSongMood.styleTag]) ?? currentSongMood.styleTag
+    : null;
 
   return (
     <footer className={`player-bar${settings.miniPlayerMaterial === 'frosted' ? ' frosted' : ''}`}>
-      {/* Left: Cover + Track Info */}
+      {/* Left: Cover + Track Info + Live MoodBook/Codec Tag */}
       <div className="player-left">
         <button
           type="button"
@@ -95,7 +125,9 @@ export function PlayerBar() {
             <div className="codec-tag">
               {streamInfo.codec.toUpperCase()}
               {streamInfo.bitrateBps ? ` · ${formatBitrate(streamInfo.bitrateBps)}` : ''}
-              {streamInfo.sampleRateHz ? ` · ${(streamInfo.sampleRateHz / 1000).toFixed(1)} kHz` : ''}
+              {liveBpm ? ` · ${liveBpm} BPM` : ''}
+              {vibeTag ? ` · ${vibeTag}` : ''}
+              {radioLoading ? (isId ? ' · Radio...' : ' · Radio...') : ''}
             </div>
           )}
         </div>
@@ -119,14 +151,14 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Center: Transport + Seekbar with Chorus Marks */}
+      {/* Center: Transport + Seekbar with Clickable Real Chorus/Reff Marks */}
       <div className="player-center">
         <div className="transport-row">
           <button
             type="button"
             className={`icon-btn${shuffle ? ' active' : ''}`}
             onClick={toggleShuffle}
-            title={copy.player.shuffle}
+            title={settings.smartShuffle ? (isId ? 'Smart Shuffle (jaga mood)' : 'Smart Shuffle (mood-aware)') : copy.player.shuffle}
             aria-label={copy.player.shuffle}
             aria-pressed={shuffle}
           >
@@ -168,15 +200,21 @@ export function PlayerBar() {
           >
             <IconRepeat size={16} one={repeat === 'one'} />
           </button>
+          {settings.chorusMarks && chorusMarks.length > 0 && maxDur > 0 && (
+            <button
+              type="button"
+              className="reff-pill-btn"
+              onClick={jumpToReff}
+              title={isId ? 'Lompat ke bagian Reff' : 'Jump to Chorus'}
+            >
+              Reff
+            </button>
+          )}
         </div>
 
         <div className="seek-row">
           <span className="time-code">{formatTime(currentTime)}</span>
           <div className="seek-track-wrap">
-            {settings.chorusMarks &&
-              streamInfo?.chorusMarks?.map((ratio, idx) => (
-                <span key={idx} className="chorus-dot" style={{ left: `${ratio * 100}%` }} />
-              ))}
             <input
               type="range"
               className="seek-range"
@@ -188,6 +226,19 @@ export function PlayerBar() {
               onChange={(e) => seekTo(parseFloat(e.target.value))}
               aria-label="Playback progress"
             />
+            {settings.chorusMarks &&
+              maxDur > 0 &&
+              chorusMarks.map((ratio, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className="chorus-dot clickable"
+                  style={{ left: `${ratio * 100}%` }}
+                  onClick={() => seekTo(ratio * maxDur)}
+                  title={`${isId ? 'Reff' : 'Chorus'} #${idx + 1} (${formatTime(ratio * maxDur)})`}
+                  aria-label={`Jump to chorus ${idx + 1}`}
+                />
+              ))}
           </div>
           <span className="time-code" style={{ textAlign: 'right' }}>
             {formatTime(maxDur)}
@@ -216,7 +267,7 @@ export function PlayerBar() {
           type="button"
           className={`icon-btn${rightPanel === 'chords' ? ' active' : ''}`}
           onClick={() => setRightPanel(rightPanel === 'chords' ? 'closed' : 'chords')}
-          title="Chord"
+          title="Chord & Key"
           aria-label="Chord"
         >
           <IconChord size={16} />

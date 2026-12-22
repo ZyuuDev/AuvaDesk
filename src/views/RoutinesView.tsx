@@ -77,6 +77,7 @@ export function RoutinesView() {
     playlists,
     likedSongs,
     playSong,
+    playSongWithRadio,
     setVolumePct,
     showToast,
   } = useApp();
@@ -154,7 +155,7 @@ export function RoutinesView() {
     } else if (rule.action === 'play_query' && rule.targetId) {
       const sr = await window.auva.searchMusic(rule.targetId);
       if (sr.songs[0]) {
-        await playSong(sr.songs[0], sr.songs);
+        await playSongWithRadio(sr.songs[0]);
         showToast(isId ? `Menjalankan: ${rule.name}` : `Running: ${rule.name}`);
       } else {
         showToast(isId ? 'Lagu tidak ditemukan untuk pencarian rutinitas ini.' : 'No songs found for this routine query.');

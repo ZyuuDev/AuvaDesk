@@ -3,24 +3,76 @@ import { getCopy } from '@shared/i18n';
 import type {
   AppSettings,
   AuvaBridge,
+  ChordAnalysisResult,
   DownloadItem,
   HomeFeed,
   LiveRoomState,
+  LyricLine,
   LyricsRecord,
+  MoodMixPreset,
   NavTab,
   Playlist,
   RepeatMode,
   RightPanelMode,
   RoutineRule,
   Song,
+  SongMood,
   StatsSnapshot,
   StreamInfo,
   TanyaResult,
   UpdateState,
   YtAccountInfo,
 } from '@shared/types';
+import { analyzeAudioChordsAndStructure, LiveMoodAccumulator } from '../audio/audioAnalyzer';
 import { audioDsp } from '../audio/dspEngine';
 import { extractCoverPalette } from '../utils/coverPalette';
+
+function detectChorusRatiosClient(synced: LyricLine[], durationSec: number): number[] {
+  if (!synced || synced.length < 8) return [];
+  const lastMs = synced[synced.length - 1]?.timeMs ?? 0;
+  const totalMs = durationSec > 30 ? durationSec * 1000 : Math.max(lastMs + 8000, 1);
+  if (totalMs < 45000) return [];
+  const norm = synced.map((l) =>
+    l.text
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
+  const blockMap = new Map<string, number[]>();
+  for (let i = 0; i < norm.length - 1; i++) {
+    const a = norm[i];
+    const b = norm[i + 1];
+    if (a.length < 6 || b.length < 6) continue;
+    const key = `${a} || ${b}`;
+    const list = blockMap.get(key) ?? [];
+    const ms = synced[i].timeMs;
+    if (list.length === 0 || ms - list[list.length - 1] >= 18000) {
+      list.push(ms);
+      blockMap.set(key, list);
+    }
+  }
+  let bestTimes: number[] = [];
+  let bestScore = 0;
+  for (const [key, times] of blockMap.entries()) {
+    if (times.length < 2) continue;
+    const valid = times.filter((t) => t / totalMs >= 0.12 && t / totalMs <= 0.92);
+    if (valid.length < 2) continue;
+    const score = valid.length * 10 + Math.min(20, key.length / 4);
+    if (score > bestScore) {
+      bestScore = score;
+      bestTimes = valid;
+    }
+  }
+  const ratios: number[] = [];
+  for (const ms of bestTimes.sort((a, b) => a - b)) {
+    const r = Math.max(0.08, Math.min(0.94, ms / totalMs));
+    if (ratios.every((prev) => Math.abs(prev - r) >= 0.1)) {
+      ratios.push(Number(r.toFixed(4)));
+    }
+  }
+  return ratios.slice(0, 4);
+}
 
 declare global {
   interface Window {
@@ -50,6 +102,7 @@ interface AppContextValue {
   refreshHome: () => Promise<void>;
   likedSongs: Song[];
   likedSet: Set<string>;
+  blockedSet: Set<string>;
   playlists: Playlist[];
   localSongs: Song[];
   allSongs: Song[];
@@ -60,7 +113,9 @@ interface AppContextValue {
 
   // Player
   currentSong: Song | null;
+  currentSongMood: SongMood | null;
   streamInfo: StreamInfo | null;
+  chorusMarks: number[];
   isPlaying: boolean;
   isLoadingStream: boolean;
   streamError: string | null;
@@ -72,25 +127,37 @@ interface AppContextValue {
   repeat: RepeatMode;
   queue: Song[];
   queueIndex: number;
+  radioLoading: boolean;
   sleepRemainingSec: number | null;
   sleepEndOfTrack: boolean;
 
   playSong: (song: Song, newQueue?: Song[]) => Promise<void>;
+  playSongWithRadio: (song: Song) => Promise<void>;
+  playMoodMix: (mood: MoodMixPreset, artistHint?: string, saveAsPlaylist?: boolean, customTitle?: string) => Promise<void>;
   togglePlay: () => Promise<void>;
   playNext: () => Promise<void>;
   playPrev: () => Promise<void>;
   seekTo: (sec: number) => void;
+  jumpToReff: () => void;
   setVolumePct: (pct: number) => void;
   toggleMute: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   addToQueue: (song: Song) => void;
+  playNextInQueue: (song: Song) => void;
+  moveQueueItem: (fromIdx: number, toIdx: number) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
   startRadioFor: (song: Song) => Promise<void>;
   toggleLike: (song: Song) => Promise<void>;
+  toggleBlockSong: (song: Song) => Promise<void>;
   setSleepTimerMinutes: (minutes: number | 'end' | null) => void;
   retryStream: () => Promise<void>;
+
+  // Real Audio Chord Analysis
+  chordAnalysis: ChordAnalysisResult | null;
+  analyzingChords: boolean;
+  runChordAnalysis: (force?: boolean) => Promise<ChordAnalysisResult | null>;
 
   // Lyrics
   lyrics: LyricsRecord | null;
@@ -98,7 +165,7 @@ interface AppContextValue {
   romanizedLines: string[];
   translatedLines: string[];
   translating: boolean;
-  refreshLyrics: (song?: Song | null) => Promise<void>;
+  refreshLyrics: (song?: Song | null, preferredSource?: string | null) => Promise<void>;
   adjustLyricsShift: (deltaMs: number) => Promise<void>;
   runLyricsTranslation: () => Promise<void>;
 
@@ -165,6 +232,14 @@ const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   audioQuality: 'clear',
   crossfadeSec: 0,
   gapless: true,
+  autoplay: true,
+  smartShuffle: true,
+  restoreQueue: true,
+  queueUnique: true,
+  queueLocked: false,
+  sleepFadeOut: true,
+  hideExplicit: false,
+  contentCountry: 'ID',
   saveHistory: true,
   saveSearches: true,
   lyricsFontSize: 21,
@@ -184,6 +259,7 @@ const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   profileName: '',
   profileAvatar: '',
+  userEqPresets: [],
   eq: {
     enabled: false,
     presetId: 'flat',
@@ -217,7 +293,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [stats, setStats] = useState<StatsSnapshot | null>(null);
 
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
+  const [currentSongMood, setCurrentSongMood] = useState<SongMood | null>(null);
   const [streamInfo, setStreamInfo] = useState<StreamInfo | null>(null);
+  const [chorusMarks, setChorusMarks] = useState<number[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingStream, setIsLoadingStream] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -229,6 +307,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [queue, setQueue] = useState<Song[]>([]);
   const [queueIndex, setQueueIndex] = useState(-1);
+  const [radioLoading, setRadioLoading] = useState(false);
+  const [blockedIds, setBlockedIds] = useState<string[]>([]);
+  const [chordAnalysis, setChordAnalysis] = useState<ChordAnalysisResult | null>(null);
+  const [analyzingChords, setAnalyzingChords] = useState(false);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [sleepEndOfTrack, setSleepEndOfTrack] = useState(false);
 
@@ -284,8 +366,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [routines, setRoutines] = useState<RoutineRule[]>([]);
   const prefetchedIdRef = useRef<string | null>(null);
   const lastGuestSyncRef = useRef<number>(0);
+  const radioSeedRef = useRef<Song | null>(null);
+  const radioContinuationRef = useRef<string | null>(null);
+  const radioRelatedBrowseRef = useRef<string | null>(null);
+  const radioRequestTokenRef = useRef(0);
+  const moodAccRef = useRef(new LiveMoodAccumulator());
+  const streamInfoRef = useRef<StreamInfo | null>(null);
+  streamInfoRef.current = streamInfo;
+  const chorusMarksRef = useRef<number[]>([]);
+  chorusMarksRef.current = chorusMarks;
+  const durationRef = useRef<number>(0);
+  durationRef.current = duration;
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const bootstrappedRef = useRef(false);
   const playedMsAccRef = useRef(0);
   const lastTickRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -293,6 +387,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   settingsRef.current = settings;
   const currentSongRef = useRef(currentSong);
   currentSongRef.current = currentSong;
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
   const queueRef = useRef(queue);
   queueRef.current = queue;
   const queueIndexRef = useRef(queueIndex);
@@ -306,6 +404,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const copy = getCopy(settings.language);
   const likedSet = new Set(likedSongs.map((s) => s.id));
+  const blockedSet = new Set(blockedIds);
   const downloadedSet = new Set(downloads.filter((d) => d.state === 'done').map((d) => d.songId));
 
   const showToast = useCallback((msg: string) => {
@@ -363,7 +462,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!window.auva) return;
     setHomeLoading(true);
     try {
-      const feed = await window.auva.getHomeFeed('ID', settingsRef.current.language);
+      const feed = await window.auva.getHomeFeed(settingsRef.current.contentCountry || 'ID', settingsRef.current.language);
       setHomeFeed(feed);
     } finally {
       setHomeLoading(false);
@@ -539,8 +638,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshStats]);
 
-  // Fetch lyrics + romanization for a song
-  const refreshLyrics = useCallback(async (song?: Song | null) => {
+  // Fetch lyrics + romanization + cached/auto translation + real chorus detection from synced lyrics
+  const refreshLyrics = useCallback(async (song?: Song | null, preferredSource?: string | null) => {
     const target = song ?? currentSongRef.current;
     if (!target || !window.auva) {
       setLyrics(null);
@@ -551,12 +650,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLyricsLoading(true);
     setTranslatedLines([]);
     try {
-      const rec = await window.auva.getLyrics(target);
+      const rec = await window.auva.getLyrics(target, preferredSource ?? null);
       setLyrics(rec);
       if (rec) {
         const rawLines = rec.synced.length > 0 ? rec.synced.map((l) => l.text) : (rec.plain ?? '').split('\n');
         const rom = await window.auva.romanizeLines(rawLines);
         setRomanizedLines(rom);
+
+        // Compute real chorus / reff marks from repeated synced lyrics blocks
+        if (rec.synced.length >= 8) {
+          const detected = detectChorusRatiosClient(rec.synced, durationRef.current || target.durationSec || 0);
+          if (detected.length > 0) {
+            setChorusMarks((prev) => (prev.length > 0 ? prev : detected));
+          }
+        }
+
+        // Apply cached translation or auto-translate when enabled in Settings
+        const s = settingsRef.current;
+        if (rec.cachedTranslation && rec.cachedTranslation.length > 0 && rec.translationLang === s.translationTargetLang) {
+          setTranslatedLines(rec.cachedTranslation);
+        } else if (s.translationEnabled && rawLines.length > 0) {
+          setTranslating(true);
+          window.auva
+            .translateLyrics(rawLines, {
+              provider: s.translationProvider,
+              targetLang: s.translationTargetLang,
+              apiKey: s.translationApiKey,
+              model: s.translationModel,
+              endpoint: s.translationEndpoint,
+              songId: target.id,
+            })
+            .then((tr) => {
+              if (tr.ok && currentSongRef.current?.id === target.id) {
+                setTranslatedLines(tr.lines);
+              }
+            })
+            .catch(() => {})
+            .finally(() => setTranslating(false));
+        }
       } else {
         setRomanizedLines([]);
       }
@@ -587,6 +718,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         apiKey: s.translationApiKey,
         model: s.translationModel,
         endpoint: s.translationEndpoint,
+        songId: lyrics.songId,
       });
       if (res.ok) {
         setTranslatedLines(res.lines);
@@ -598,16 +730,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [lyrics, showToast]);
 
+  // Real on-device Audio Chord + Key + BPM + Chorus Analysis (AuvalysChord parity)
+  const runChordAnalysis = useCallback(
+    async (force = false): Promise<ChordAnalysisResult | null> => {
+      const song = currentSongRef.current;
+      const info = streamInfoRef.current;
+      if (!song || !window.auva) return null;
+
+      if (!force) {
+        const cached = await window.auva.getChordAnalysis(song.id);
+        if (cached && cached.segments.length > 0) {
+          setChordAnalysis(cached);
+          if (cached.chorusRatios.length > 0) setChorusMarks(cached.chorusRatios);
+          return cached;
+        }
+      }
+
+      if (!info?.url) return null;
+      setAnalyzingChords(true);
+      try {
+        const result = await analyzeAudioChordsAndStructure(song.id, info.url);
+        if (currentSongRef.current?.id === song.id) {
+          setChordAnalysis(result);
+          if (result.chorusRatios.length > 0) setChorusMarks(result.chorusRatios);
+        }
+        await window.auva.saveChordAnalysis(result);
+        return result;
+      } catch (err) {
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Analisis chord gagal: ${err instanceof Error ? err.message : 'audio belum siap'}`
+            : `Chord analysis failed: ${err instanceof Error ? err.message : 'audio unavailable'}`
+        );
+        return null;
+      } finally {
+        setAnalyzingChords(false);
+      }
+    },
+    [showToast]
+  );
+
   const loadAndPlaySong = useCallback(
-    async (song: Song) => {
+    async (song: Song, autoStart = true, resumeSec = 0) => {
       await flushPlayEvent();
       setCurrentSong(song);
       setStreamError(null);
       setIsLoadingStream(true);
-      setCurrentTime(0);
+      setCurrentTime(resumeSec);
       setDuration(song.durationSec ?? 0);
+      setChordAnalysis(null);
+      setChorusMarks([]);
+      setCurrentSongMood(null);
+      moodAccRef.current.reset(song.id, song.title, song.artistNames);
       refreshLyrics(song);
       window.auva?.upsertSong(song);
+      window.auva?.getSongMood(song.id).then((m) => {
+        if (m && currentSongRef.current?.id === song.id) setCurrentSongMood(m);
+      }).catch(() => {});
+      window.auva?.getChordAnalysis(song.id).then((ca) => {
+        if (ca && currentSongRef.current?.id === song.id) {
+          setChordAnalysis(ca);
+          if (ca.chorusRatios.length > 0) setChorusMarks(ca.chorusRatios);
+        }
+      }).catch(() => {});
 
       try {
         const info = await window.auva.resolveStream(song.id, settingsRef.current.audioQuality);
@@ -619,6 +804,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         setStreamInfo(info);
         if (info.durationSec) setDuration(info.durationSec);
+        if (info.chorusMarks && info.chorusMarks.length > 0) {
+          setChorusMarks(info.chorusMarks);
+        }
 
         const audio = audioRef.current;
         if (!audio) return;
@@ -629,15 +817,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         audio.src = info.url;
         audio.load();
-        if (settingsRef.current.crossfadeSec > 0) {
+        if (resumeSec > 1) {
+          await new Promise<void>((resolve) => {
+            const onMeta = () => {
+              audio.removeEventListener('loadedmetadata', onMeta);
+              resolve();
+            };
+            audio.addEventListener('loadedmetadata', onMeta, { once: true });
+            setTimeout(resolve, 3500);
+          });
+          audio.currentTime = Math.min(resumeSec, Math.max(0, (audio.duration || resumeSec) - 1));
+        }
+
+        if (settingsRef.current.crossfadeSec > 0 && autoStart) {
           audioDsp.triggerFadeIn(settingsRef.current.crossfadeSec);
         } else {
           audioDsp.setFadeFactor(1);
         }
-        await audio.play();
-        setIsPlaying(true);
-        lastTickRef.current = Date.now();
-        refreshLibrary();
+
+        if (autoStart) {
+          await audio.play();
+          setIsPlaying(true);
+          lastTickRef.current = Date.now();
+          refreshLibrary();
+        } else {
+          setIsPlaying(false);
+        }
       } catch (err) {
         setStreamError(err instanceof Error ? err.message : 'Playback error');
         setIsPlaying(false);
@@ -648,25 +853,121 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [flushPlayEvent, refreshLibrary, refreshLyrics]
   );
 
-  const playSong = useCallback(
-    async (song: Song, newQueue?: Song[]) => {
-      if (newQueue && newQueue.length > 0) {
-        setQueue(newQueue);
-        const idx = newQueue.findIndex((s) => s.id === song.id);
-        setQueueIndex(idx >= 0 ? idx : 0);
-      } else {
+  // Deduplicate songs when settings.queueUnique is enabled
+  const dedupeSongs = useCallback((list: Song[]): Song[] => {
+    if (!settingsRef.current.queueUnique) return list;
+    const seen = new Set<string>();
+    const out: Song[] = [];
+    for (const s of list) {
+      if (!seen.has(s.id)) {
+        seen.add(s.id);
+        out.push(s);
+      }
+    }
+    return out;
+  }, []);
+
+  // Auvalys playWithRadio: start playing immediately, then populate mood/rhythm-matched anti-DJ radio tracks behind it
+  const playSongWithRadio = useCallback(
+    async (song: Song) => {
+      const token = ++radioRequestTokenRef.current;
+      radioSeedRef.current = song;
+      radioContinuationRef.current = null;
+      radioRelatedBrowseRef.current = null;
+
+      if (settingsRef.current.queueLocked && queueRef.current.length > 0) {
         const existingIdx = queueRef.current.findIndex((s) => s.id === song.id);
         if (existingIdx >= 0) {
           setQueueIndex(existingIdx);
         } else {
-          const nextQ = [...queueRef.current, song];
-          setQueue(nextQ);
-          setQueueIndex(nextQ.length - 1);
+          const insertAt = Math.max(0, queueIndexRef.current + 1);
+          const nextQ = [...queueRef.current.slice(0, insertAt), song, ...queueRef.current.slice(insertAt)];
+          setQueue(dedupeSongs(nextQ));
+          setQueueIndex(insertAt);
         }
+        await loadAndPlaySong(song);
+        return;
       }
-      await loadAndPlaySong(song);
+
+      setQueue([song]);
+      setQueueIndex(0);
+      const playPromise = loadAndPlaySong(song);
+
+      if (song.source === 'ytmusic' && settingsRef.current.autoplay && window.auva) {
+        setRadioLoading(true);
+        window.auva
+          .getSmartRadio({ seedSong: song, excludeIds: [song.id] })
+          .then((batch) => {
+            if (radioRequestTokenRef.current !== token) return;
+            radioContinuationRef.current = batch.continuation;
+            radioRelatedBrowseRef.current = batch.relatedBrowseId;
+            if (batch.tracks.length > 0) {
+              setQueue((prev) => {
+                // Keep whatever user may have queued manually, then append ranked mood-matched radio
+                const base = prev.length > 0 ? prev : [song];
+                const existing = new Set(base.map((x) => x.id));
+                const fresh = batch.tracks.filter((t) => !existing.has(t.id));
+                return [...base, ...fresh];
+              });
+            }
+          })
+          .catch((err) => {
+            console.warn('[AuvaDesk] Smart Radio fetch failed:', err);
+          })
+          .finally(() => {
+            if (radioRequestTokenRef.current === token) setRadioLoading(false);
+          });
+      }
+
+      await playPromise;
     },
-    [loadAndPlaySong]
+    [dedupeSongs, loadAndPlaySong]
+  );
+
+  const playSong = useCallback(
+    async (song: Song, newQueue?: Song[]) => {
+      if (newQueue && newQueue.length > 0) {
+        radioRequestTokenRef.current++;
+        radioSeedRef.current = song;
+        radioContinuationRef.current = null;
+        const cleanQueue = dedupeSongs(newQueue);
+        setQueue(cleanQueue);
+        const idx = cleanQueue.findIndex((s) => s.id === song.id);
+        setQueueIndex(idx >= 0 ? idx : 0);
+        await loadAndPlaySong(song);
+      } else {
+        // Playing a single standalone song without explicit playlist context uses Auvalys-style Smart Radio
+        await playSongWithRadio(song);
+      }
+    },
+    [dedupeSongs, loadAndPlaySong, playSongWithRadio]
+  );
+
+  const playMoodMix = useCallback(
+    async (mood: MoodMixPreset, artistHint?: string, saveAsPlaylist = false, customTitle?: string) => {
+      if (!window.auva) return;
+      showToast(
+        settingsRef.current.language === 'id'
+          ? 'Meracik mix sesuai mood & ritme...'
+          : 'Crafting mood & rhythm-matched mix...'
+      );
+      const mix = await window.auva.buildMoodMix(mood, artistHint);
+      if (mix.songs.length === 0) {
+        showToast(settingsRef.current.language === 'id' ? 'Gagal menyiapkan mix mood.' : 'Could not build mood mix.');
+        return;
+      }
+      if (saveAsPlaylist) {
+        await window.auva.createPlaylist(customTitle || mix.title, mix.songs);
+        await refreshLibrary();
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Playlist "${customTitle || mix.title}" dibuat (${mix.songs.length} lagu).`
+            : `Playlist "${customTitle || mix.title}" created (${mix.songs.length} tracks).`
+        );
+      }
+      await playSong(mix.songs[0], mix.songs);
+    },
+    [playSong, refreshLibrary, showToast]
   );
 
   const playNext = useCallback(async () => {
@@ -683,26 +984,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     let nextIdx = idx + 1;
-    if (shuffleRef.current && q.length > 1) {
+    if (shuffleRef.current && !settingsRef.current.smartShuffle && q.length > 1) {
       do {
         nextIdx = Math.floor(Math.random() * q.length);
       } while (nextIdx === idx);
     } else if (nextIdx >= q.length) {
       if (repeatRef.current === 'all') {
         nextIdx = 0;
-      } else {
-        // Auto-fetch radio tracks when queue reaches end
+      } else if (settingsRef.current.autoplay) {
+        // Auto-fetch mood- & rhythm-matched smart radio tracks using continuation / current song seed
         const cur = currentSongRef.current;
-        if (cur && cur.source === 'ytmusic' && window.auva) {
-          const radio = await window.auva.getRadioTracks(cur.id);
-          if (radio.length > 0) {
-            const expanded = [...q, ...radio];
-            setQueue(expanded);
-            setQueueIndex(q.length);
-            await loadAndPlaySong(radio[0]);
-            return;
+        const seed = cur && cur.source === 'ytmusic' ? cur : radioSeedRef.current;
+        if (seed && seed.source === 'ytmusic' && window.auva) {
+          setRadioLoading(true);
+          try {
+            const batch = await window.auva.getSmartRadio({
+              seedSong: seed,
+              continuation: radioContinuationRef.current,
+              excludeIds: q.map((x) => x.id),
+            });
+            radioContinuationRef.current = batch.continuation;
+            if (batch.tracks.length > 0) {
+              const expanded = [...q, ...batch.tracks];
+              setQueue(expanded);
+              setQueueIndex(q.length);
+              await loadAndPlaySong(batch.tracks[0]);
+              return;
+            }
+          } finally {
+            setRadioLoading(false);
           }
         }
+        setIsPlaying(false);
+        return;
+      } else {
         setIsPlaying(false);
         return;
       }
@@ -730,6 +1045,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!audio || !currentSongRef.current) return;
     if (audio.paused) {
       await audioDsp.resume();
+      if (!audio.src && currentSongRef.current) {
+        await loadAndPlaySong(currentSongRef.current, true, currentTimeRef.current);
+        return;
+      }
       await audio.play().catch(() => {});
       setIsPlaying(true);
       lastTickRef.current = Date.now();
@@ -738,7 +1057,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(false);
       await flushPlayEvent();
     }
-  }, [flushPlayEvent]);
+  }, [flushPlayEvent, loadAndPlaySong]);
 
   const seekTo = useCallback((sec: number) => {
     const audio = audioRef.current;
@@ -746,6 +1065,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     audio.currentTime = Math.max(0, Math.min(audio.duration || sec, sec));
     setCurrentTime(audio.currentTime);
   }, []);
+
+  const jumpToReff = useCallback(() => {
+    const marks = chorusMarksRef.current;
+    const dur = durationRef.current || currentSongRef.current?.durationSec || 0;
+    if (!marks.length || dur <= 0) {
+      showToast(
+        settingsRef.current.language === 'id'
+          ? 'Tanda Reff belum terdeteksi untuk lagu ini. Buka tab Chord untuk analisis audio.'
+          : 'No chorus markers detected yet. Open Chords to run audio analysis.'
+      );
+      return;
+    }
+    const curRatio = (audioRef.current?.currentTime || 0) / dur;
+    const nextRatio = marks.find((r) => r > curRatio + 0.02) ?? marks[0];
+    seekTo(nextRatio * dur);
+    showToast(settingsRef.current.language === 'id' ? 'Melompat ke bagian Reff.' : 'Jumped to chorus.');
+  }, [seekTo, showToast]);
 
   const setVolumePct = useCallback((pct: number) => {
     const v = Math.max(0, Math.min(100, Math.round(pct)));
@@ -758,23 +1094,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
-      audioDsp.setVolume(next ? 0 : volume / 100);
+      audioDsp.setVolume(next ? 0 : volumeRef.current / 100);
       return next;
     });
-  }, [volume]);
+  }, []);
 
-  const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
+  const toggleShuffle = useCallback(() => {
+    setShuffle((prev) => {
+      const next = !prev;
+      if (next && settingsRef.current.smartShuffle && queueRef.current.length > 2 && window.auva) {
+        window.auva
+          .getSmartShuffleOrder(queueRef.current, queueIndexRef.current)
+          .then((smartOrder) => {
+            setQueue(smartOrder);
+            setQueueIndex(0);
+          })
+          .catch(() => {});
+      }
+      return next;
+    });
+  }, []);
+
   const cycleRepeat = useCallback(() => {
     setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
   }, []);
 
   const addToQueue = useCallback(
     (song: Song) => {
-      setQueue((prev) => [...prev, song]);
+      setQueue((prev) => dedupeSongs([...prev, song]));
       showToast(settingsRef.current.language === 'id' ? `Ditambahkan ke antrean: ${song.title}` : `Added to queue: ${song.title}`);
+    },
+    [dedupeSongs, showToast]
+  );
+
+  const playNextInQueue = useCallback(
+    (song: Song) => {
+      setQueue((prev) => {
+        if (prev.length === 0) return [song];
+        const curIdx = Math.max(0, queueIndexRef.current);
+        const filtered = settingsRef.current.queueUnique
+          ? prev.filter((s, i) => i === curIdx || s.id !== song.id)
+          : [...prev];
+        const insertAt = Math.min(filtered.length, curIdx + 1);
+        return [...filtered.slice(0, insertAt), song, ...filtered.slice(insertAt)];
+      });
+      showToast(
+        settingsRef.current.language === 'id'
+          ? `Diputar berikutnya: ${song.title}`
+          : `Playing next: ${song.title}`
+      );
     },
     [showToast]
   );
+
+  const moveQueueItem = useCallback((fromIdx: number, toIdx: number) => {
+    setQueue((prev) => {
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= prev.length || toIdx >= prev.length || fromIdx === toIdx) return prev;
+      const copyArr = [...prev];
+      const [moved] = copyArr.splice(fromIdx, 1);
+      copyArr.splice(toIdx, 0, moved);
+      return copyArr;
+    });
+    setQueueIndex((cur) => {
+      if (cur === fromIdx) return toIdx;
+      if (fromIdx < cur && toIdx >= cur) return cur - 1;
+      if (fromIdx > cur && toIdx <= cur) return cur + 1;
+      return cur;
+    });
+  }, []);
 
   const removeFromQueue = useCallback((index: number) => {
     setQueue((prev) => prev.filter((_, i) => i !== index));
@@ -794,12 +1181,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const startRadioFor = useCallback(
     async (song: Song) => {
-      showToast(settingsRef.current.language === 'id' ? 'Menyiapkan radio lagu serupa...' : 'Starting song radio...');
-      const radio = await window.auva.getRadioTracks(song.id);
-      const list = [song, ...radio];
-      await playSong(song, list);
+      showToast(
+        settingsRef.current.language === 'id'
+          ? 'Menyiapkan Radio pintar sesuai ritme & mood...'
+          : 'Starting mood & rhythm-matched radio...'
+      );
+      await playSongWithRadio(song);
     },
-    [playSong, showToast]
+    [playSongWithRadio, showToast]
+  );
+
+  const toggleBlockSong = useCallback(
+    async (song: Song) => {
+      if (!window.auva) return;
+      const res = await window.auva.toggleBlockSong(song.id);
+      const list = await window.auva.getBlockedSongIds();
+      setBlockedIds(list);
+      if (res.blocked) {
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Diblokir dari radio otomatis: ${song.title}`
+            : `Blocked from smart radio: ${song.title}`
+        );
+        const wasCurrent = currentSongRef.current?.id === song.id;
+        setQueue((prev) => prev.filter((s) => s.id !== song.id));
+        if (wasCurrent) {
+          await playNext();
+        }
+      } else {
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Blokir dibuka: ${song.title}`
+            : `Unblocked: ${song.title}`
+        );
+      }
+    },
+    [playNext, showToast]
   );
 
   const toggleLike = useCallback(
@@ -846,7 +1263,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const { type, payload } = res.action;
       const low = query.toLowerCase();
-      if (/(poster|kartu lagu|video lagu|studio kreatif)/i.test(low)) {
+      if (type === 'jump_to_reff') {
+        jumpToReff();
+      } else if (type === 'set_sleep_timer' && payload?.minutes !== undefined) {
+        setSleepTimerMinutes(payload.minutes as number | 'end');
+        showToast(settingsRef.current.language === 'id' ? res.replyId : res.replyEn);
+      } else if (type === 'download_current' && currentSongRef.current) {
+        await downloadSong(currentSongRef.current);
+      } else if (type === 'start_radio' && currentSongRef.current) {
+        await startRadioFor(currentSongRef.current);
+      } else if (type === 'block_current' && currentSongRef.current) {
+        await toggleBlockSong(currentSongRef.current);
+      } else if (type === 'open_chords') {
+        setRightPanel('chords');
+      } else if (type === 'now_playing_info') {
+        const cur = currentSongRef.current;
+        if (cur) {
+          const moodTxt = currentSongMood ? ` · ${currentSongMood.bpm} BPM (${currentSongMood.styleTag})` : '';
+          const codecTxt = streamInfoRef.current ? ` · ${streamInfoRef.current.codec.toUpperCase()}` : '';
+          showToast(`${cur.title} - ${cur.artistNames}${moodTxt}${codecTxt}`);
+        } else {
+          showToast(settingsRef.current.language === 'id' ? 'Belum ada lagu diputar.' : 'No track playing.');
+        }
+      } else if (type === 'make_mood_mix' && payload?.mood) {
+        await playMoodMix(
+          payload.mood as MoodMixPreset,
+          payload.artistHint ? String(payload.artistHint) : undefined,
+          Boolean(payload.saveAsPlaylist),
+          payload.title ? String(payload.title) : undefined
+        );
+      } else if (type === 'create_routine') {
+        setActiveTab('routines');
+        showToast(settingsRef.current.language === 'id' ? 'Buka Rutinitas untuk menyimpan jadwal ini.' : 'Opened Routines to schedule this.');
+      } else if (/(poster|kartu lagu|video lagu|studio kreatif)/i.test(low)) {
         setActiveTab('studio');
       } else if (/(chord|kord|kunci gitar)/i.test(low)) {
         setRightPanel('chords');
@@ -866,7 +1315,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } else {
           const sr = await window.auva.searchMusic(qStr);
           if (sr.songs.length > 0) {
-            await playSong(sr.songs[0], sr.songs.slice(0, 15));
+            await playSongWithRadio(sr.songs[0]);
           } else {
             const localMatch = localSongs.find((s) =>
               `${s.title} ${s.artistNames}`.toLowerCase().includes(qStr.toLowerCase())
@@ -922,9 +1371,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setRightPanel('lyrics');
         if (typeof payload?.deltaMs === 'number') await adjustLyricsShift(payload.deltaMs);
       } else if (type === 'create_playlist' && payload?.title) {
-        await window.auva.createPlaylist(String(payload.title));
+        const plTitle = String(payload.title);
+        let initialSongs: Song[] = [];
+        if (payload.seedQuery) {
+          const sr = await window.auva.searchMusic(String(payload.seedQuery));
+          if (sr.songs[0]) {
+            const rad = await window.auva.getSmartRadio({ seedSong: sr.songs[0], excludeIds: [sr.songs[0].id] });
+            initialSongs = [sr.songs[0], ...rad.tracks.slice(0, 14)];
+          }
+        }
+        await window.auva.createPlaylist(plTitle, initialSongs);
         await refreshLibrary();
         setActiveTab('library');
+        showToast(
+          settingsRef.current.language === 'id'
+            ? `Playlist "${plTitle}" dibuat (${initialSongs.length} lagu).`
+            : `Playlist "${plTitle}" created (${initialSongs.length} tracks).`
+        );
       } else if (type === 'save_current' && currentSongRef.current) {
         await toggleLike(currentSongRef.current);
       }
@@ -933,13 +1396,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [
       adjustLyricsShift,
+      currentSongMood,
       cycleRepeat,
+      downloadSong,
+      jumpToReff,
       localSongs,
+      playMoodMix,
       playNext,
       playPrev,
       playSong,
+      playSongWithRadio,
       refreshLibrary,
+      setSleepTimerMinutes,
       setVolumePct,
+      showToast,
+      startRadioFor,
+      toggleBlockSong,
       toggleDesktopIsland,
       toggleLike,
       togglePlay,
@@ -1046,14 +1518,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [flushPlayEvent, playNext, showToast]);
 
-  // Sleep timer countdown tick
+  // Sleep timer countdown tick with Auvalys gentle fade-out in final 10s
   useEffect(() => {
     if (sleepRemainingSec === null) return;
     const id = window.setInterval(() => {
       setSleepRemainingSec((prev) => {
         if (prev === null) return null;
+        if (settingsRef.current.sleepFadeOut && prev <= 10 && prev > 1) {
+          audioDsp.setFadeFactor(Math.max(0.05, prev / 10));
+        }
         if (prev <= 1) {
           audioRef.current?.pause();
+          audioDsp.setFadeFactor(1);
           setIsPlaying(false);
           showToast(settingsRef.current.language === 'id' ? 'Timer tidur selesai. Musik dijeda.' : 'Sleep timer finished. Playback paused.');
           return null;
@@ -1063,6 +1539,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 1000);
     return () => window.clearInterval(id);
   }, [sleepRemainingSec !== null, showToast]);
+
+  // Live MoodBook audio feature learning while playing (Auvalys MoodBook parity)
+  useEffect(() => {
+    if (!isPlaying || !currentSong) return;
+    const id = window.setInterval(() => {
+      const frame = audioDsp.sampleLiveMoodFrame();
+      if (!frame) return;
+      const learned = moodAccRef.current.pushSample(frame);
+      if (learned) {
+        setCurrentSongMood(learned);
+        window.auva?.saveSongMood(learned, currentSongRef.current?.artistNames).catch(() => {});
+      }
+    }, 150);
+    return () => window.clearInterval(id);
+  }, [isPlaying, currentSong?.id]);
+
+  // Queue Persistence (Auvalys QueueStore parity: remember queue & last track across app restarts)
+  useEffect(() => {
+    if (!bootstrappedRef.current || !window.auva || !settingsRef.current.restoreQueue || queue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      window.auva
+        .saveQueueState({
+          queue,
+          queueIndex,
+          currentTimeSec: Math.floor(audioRef.current?.currentTime || 0),
+          shuffle,
+          repeat,
+          radioSeedId: radioSeedRef.current?.id ?? null,
+          radioContinuation: radioContinuationRef.current,
+          radioRelatedBrowseId: radioRelatedBrowseRef.current,
+          updatedAt: Date.now(),
+        })
+        .catch(() => {});
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [queue, queueIndex, shuffle, repeat]);
 
   // Global keyboard shortcuts (R-32)
   useEffect(() => {
@@ -1178,7 +1690,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         } else if (rule.action === 'play_query' && rule.targetId) {
           window.auva?.searchMusic(rule.targetId).then((sr) => {
-            if (sr.songs[0]) playSong(sr.songs[0], sr.songs);
+            if (sr.songs[0]) playSongWithRadio(sr.songs[0]);
           });
         }
         showToast(`Rutinitas dijalankan: ${rule.name}`);
@@ -1244,21 +1756,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
 
     (async () => {
-      const [loaded, acct, rts, isOpen, upd] = await Promise.all([
+      if (bootstrappedRef.current) return;
+      bootstrappedRef.current = true;
+      const [loaded, acct, rts, isOpen, upd, blockedList, savedQ] = await Promise.all([
         window.auva.getSettings(),
         window.auva.getYtAccount(),
         window.auva.getRoutines(),
         window.auva.isDesktopIslandOpen(),
         window.auva.getUpdateState(),
+        window.auva.getBlockedSongIds(),
+        window.auva.getQueueState(),
       ]);
       setSettings(loaded);
       setYtAccount(acct);
       setRoutines(rts);
       setIslandOpen(isOpen);
       setUpdateState(upd);
+      setBlockedIds(blockedList);
       audioDsp.applyEq(loaded.eq);
       audioDsp.setVolume(0.85);
       await Promise.all([refreshLibrary(), refreshStats(), refreshHome(), refreshDownloads()]);
+
       const openRule = rts.find((r) => r.enabled && r.trigger === 'on_open');
       if (openRule) {
         setVolumePct(openRule.volumePct);
@@ -1268,12 +1786,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         } else if (openRule.action === 'play_query' && openRule.targetId) {
           window.auva.searchMusic(openRule.targetId).then((sr) => {
-            if (sr.songs[0]) playSong(sr.songs[0], sr.songs);
+            if (sr.songs[0]) playSongWithRadio(sr.songs[0]);
           });
         } else if (openRule.action === 'play_liked') {
           window.auva.getLibraryOverview().then((ov) => {
             if (ov.liked[0]) playSong(ov.liked[0], ov.liked);
           });
+        }
+      } else if (loaded.restoreQueue && savedQ && savedQ.queue.length > 0 && queueRef.current.length === 0) {
+        // Restore last queue & active song paused cleanly (Auvalys QueueStore)
+        const safeIdx = Math.max(0, Math.min(savedQ.queue.length - 1, savedQ.queueIndex));
+        const active = savedQ.queue[safeIdx];
+        setQueue(savedQ.queue);
+        setQueueIndex(safeIdx);
+        setShuffle(Boolean(savedQ.shuffle));
+        setRepeat(savedQ.repeat || 'off');
+        radioContinuationRef.current = savedQ.radioContinuation ?? null;
+        radioRelatedBrowseRef.current = savedQ.radioRelatedBrowseId ?? null;
+        if (active) {
+          radioSeedRef.current = active;
+          setCurrentSong(active);
+          setCurrentTime(savedQ.currentTimeSec || 0);
+          setDuration(active.durationSec ?? 0);
+          refreshLyrics(active);
+          window.auva.getSongMood(active.id).then((m) => m && setCurrentSongMood(m)).catch(() => {});
+          window.auva.getChordAnalysis(active.id).then((ca) => {
+            if (ca) {
+              setChordAnalysis(ca);
+              if (ca.chorusRatios.length > 0) setChorusMarks(ca.chorusRatios);
+            }
+          }).catch(() => {});
         }
       }
     })();
@@ -1307,6 +1849,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         refreshHome,
         likedSongs,
         likedSet,
+        blockedSet,
         playlists,
         localSongs,
         allSongs,
@@ -1315,7 +1858,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         stats,
         refreshStats,
         currentSong,
+        currentSongMood,
         streamInfo,
+        chorusMarks,
         isPlaying,
         isLoadingStream,
         streamError,
@@ -1327,24 +1872,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         repeat,
         queue,
         queueIndex,
+        radioLoading,
         sleepRemainingSec,
         sleepEndOfTrack,
         playSong,
+        playSongWithRadio,
+        playMoodMix,
         togglePlay,
         playNext,
         playPrev,
         seekTo,
+        jumpToReff,
         setVolumePct,
         toggleMute,
         toggleShuffle,
         cycleRepeat,
         addToQueue,
+        playNextInQueue,
+        moveQueueItem,
         removeFromQueue,
         clearQueue,
         startRadioFor,
         toggleLike,
+        toggleBlockSong,
         setSleepTimerMinutes,
         retryStream,
+        chordAnalysis,
+        analyzingChords,
+        runChordAnalysis,
         lyrics,
         lyricsLoading,
         romanizedLines,

@@ -22,10 +22,12 @@ export type FontPreset =
 export type AudioQualityTier = 'saver' | 'balanced' | 'clear' | 'hifi';
 export type MiniPlayerMaterial = 'frosted' | 'solid';
 export type RomanizeMode = 'off' | 'under' | 'instead';
-export type TranslationProvider = 'free' | 'openai' | 'gemini' | 'anthropic' | 'deepl' | 'openrouter';
+export type TranslationProvider = 'free' | 'openai' | 'gemini' | 'anthropic' | 'xai' | 'deepl' | 'openrouter';
 export type NavTab = 'home' | 'search' | 'library' | 'you' | 'eq' | 'studio' | 'social' | 'rilis' | 'routines' | 'settings';
 export type RightPanelMode = 'closed' | 'lyrics' | 'queue' | 'chords' | 'tanya';
 export type RepeatMode = 'off' | 'all' | 'one';
+export type VibeBucket = 'sad' | 'calm' | 'religious' | 'mid' | 'energetic' | 'dj_remix' | 'heavy';
+export type MoodMixPreset = 'sad' | 'calm' | 'focus' | 'energetic' | 'night' | 'nostalgia';
 
 export interface Song {
   id: string;
@@ -45,6 +47,39 @@ export interface Song {
   codec?: string | null;
   bitrateBps?: number | null;
   sampleRateHz?: number | null;
+  blocked?: boolean;
+}
+
+export interface SongMood {
+  songId: string;
+  energy: number; // 0..1
+  pulse: number; // 0..1 beat/onset regularity
+  bpm: number; // 55..195
+  bassShare: number; // 0..1 low-frequency share
+  brightShare: number; // 0..1 high-frequency share
+  levelDb: number; // estimated RMS dBFS (-60..0)
+  styleTag: VibeBucket;
+  updatedAt: number;
+}
+
+export interface RadioBatchResult {
+  tracks: Song[];
+  continuation: string | null;
+  relatedBrowseId: string | null;
+  lyricsBrowseId: string | null;
+  seedVibe: VibeBucket;
+}
+
+export interface PersistedQueueState {
+  queue: Song[];
+  queueIndex: number;
+  currentTimeSec: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  radioSeedId: string | null;
+  radioContinuation: string | null;
+  radioRelatedBrowseId: string | null;
+  updatedAt: number;
 }
 
 export interface Playlist {
@@ -127,6 +162,18 @@ export interface LyricsRecord {
   timingShiftMs: number;
   fetchedAt: number;
   translationLang?: string | null;
+  cachedTranslation?: string[] | null;
+  availableSources?: string[];
+}
+
+export interface EqUserPreset {
+  id: string;
+  name: string;
+  preampDb: number;
+  bands: number[];
+  bassWarmthDb?: number;
+  roomWet?: number;
+  createdAt: number;
 }
 
 export interface EqConfig {
@@ -156,6 +203,14 @@ export interface AppSettings {
   audioQuality: AudioQualityTier;
   crossfadeSec: number; // 0 - 12
   gapless: boolean;
+  autoplay: boolean;
+  smartShuffle: boolean;
+  restoreQueue: boolean;
+  queueUnique: boolean;
+  queueLocked: boolean;
+  sleepFadeOut: boolean;
+  hideExplicit: boolean;
+  contentCountry: string;
   saveHistory: boolean;
   saveSearches: boolean;
   lyricsFontSize: number; // 16 - 30
@@ -175,6 +230,7 @@ export interface AppSettings {
   autoCheckUpdates?: boolean;
   profileName?: string;
   profileAvatar?: string;
+  userEqPresets?: EqUserPreset[];
   eq: EqConfig;
 }
 
@@ -187,9 +243,18 @@ export interface TanyaAction {
     | 'open_setting'
     | 'apply_setting'
     | 'open_lyrics'
+    | 'open_chords'
     | 'sync_lyrics'
     | 'create_playlist'
+    | 'make_mood_mix'
     | 'save_current'
+    | 'download_current'
+    | 'start_radio'
+    | 'jump_to_reff'
+    | 'set_sleep_timer'
+    | 'now_playing_info'
+    | 'create_routine'
+    | 'block_current'
     | 'troubleshoot'
     | 'none';
   payload?: Record<string, unknown>;
@@ -377,6 +442,22 @@ export interface TebakScoreEntry {
   playedAt: number;
 }
 
+export interface ChordSegment {
+  startMs: number;
+  endMs: number;
+  chord: string;
+  confidence: number;
+}
+
+export interface ChordAnalysisResult {
+  songId: string;
+  keyLabel: string;
+  bpm: number;
+  segments: ChordSegment[];
+  chorusRatios: number[];
+  analyzedAt: number;
+}
+
 export interface ChordSheet {
   songId: string;
   keyLabel: string;
@@ -404,13 +485,33 @@ export interface AuvaBridge {
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
 
   getHomeFeed: (country?: string, lang?: string) => Promise<HomeFeed>;
+  getMoodCollection: (
+    browseId: string,
+    params?: string
+  ) => Promise<{ title: string; subtitle: string; thumbnailUrl: string | null; songs: Song[]; playlists: ShelfItem[] }>;
+  buildMoodMix: (mood: MoodMixPreset, artistHint?: string) => Promise<{ title: string; songs: Song[] }>;
   searchMusic: (query: string) => Promise<SearchResult>;
   getSearchSuggestions: (query: string) => Promise<string[]>;
   getRadioTracks: (songId: string) => Promise<Song[]>;
+  getSmartRadio: (opts: {
+    seedSong: Song;
+    continuation?: string | null;
+    excludeIds?: string[];
+  }) => Promise<RadioBatchResult>;
   getCollectionTracks: (browseId: string) => Promise<{ title: string; subtitle: string; thumbnailUrl: string | null; songs: Song[] }>;
   resolveStream: (songId: string, quality: AudioQualityTier) => Promise<StreamInfo>;
 
-  getLyrics: (song: Song) => Promise<LyricsRecord | null>;
+  // MoodBook & Smart Shuffle & Blocked tracks
+  saveSongMood: (mood: SongMood, artistNames?: string) => Promise<void>;
+  getSongMood: (songId: string) => Promise<SongMood | null>;
+  getSmartShuffleOrder: (songs: Song[], currentIndex: number) => Promise<Song[]>;
+  toggleBlockSong: (songId: string) => Promise<{ blocked: boolean }>;
+  getBlockedSongIds: () => Promise<string[]>;
+  getQueueState: () => Promise<PersistedQueueState | null>;
+  saveQueueState: (state: PersistedQueueState) => Promise<void>;
+
+  // Multi-provider Lyrics with provider pick & cached translation
+  getLyrics: (song: Song, preferredSource?: string | null) => Promise<LyricsRecord | null>;
   saveLyricsShift: (songId: string, shiftMs: number) => Promise<void>;
   translateLyrics: (
     lines: string[],
@@ -420,6 +521,7 @@ export interface AuvaBridge {
       apiKey?: string;
       model?: string;
       endpoint?: string;
+      songId?: string;
     }
   ) => Promise<{ ok: boolean; lines: string[]; error?: string }>;
   romanizeLines: (lines: string[]) => Promise<string[]>;
@@ -499,13 +601,15 @@ export interface AuvaBridge {
   // New Releases (Kabar Rilis)
   getNewReleases: () => Promise<NewReleaseItem[]>;
 
-  // Routines, Tebak Lagu scores & Chords
+  // Routines, Tebak Lagu scores & Chords (real audio chord analysis + editable sheet)
   getRoutines: () => Promise<RoutineRule[]>;
   saveRoutines: (rules: RoutineRule[]) => Promise<RoutineRule[]>;
   getTebakScores: () => Promise<TebakScoreEntry[]>;
   saveTebakScore: (entry: Omit<TebakScoreEntry, 'id' | 'playedAt'>) => Promise<TebakScoreEntry[]>;
   getChordSheet: (songId: string) => Promise<ChordSheet | null>;
   saveChordSheet: (sheet: ChordSheet) => Promise<void>;
+  getChordAnalysis: (songId: string) => Promise<ChordAnalysisResult | null>;
+  saveChordAnalysis: (analysis: ChordAnalysisResult) => Promise<void>;
 
   // Desktop Island floating mini-window
   toggleDesktopIsland: () => Promise<boolean>;

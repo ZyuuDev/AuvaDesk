@@ -1,6 +1,16 @@
 import type { LyricLine, LyricsRecord, Song, TranslationProvider } from '../shared/types';
+import { fetchYtMusicLyricsText } from './innertube';
 
-const UA = 'AuvaDesk/1.0.0 (Desktop Music Studio)';
+const UA = 'AuvaDesk/1.0.2 (Desktop Music Studio)';
+
+export const LYRICS_PROVIDERS = [
+  'LRCLIB',
+  'BetterLyrics',
+  'Paxsenix',
+  'LrcRed',
+  'Kugou',
+  'YouTube Music',
+] as const;
 
 export function parseLrc(lrc: string): LyricLine[] {
   const lines: LyricLine[] = [];
@@ -22,7 +32,7 @@ export function parseLrc(lrc: string): LyricLine[] {
       lines.push({
         timeMs,
         text: text || '♪',
-        isDuetAlt: text.startsWith('v2:') || text.startsWith('(') && text.endsWith(')'),
+        isDuetAlt: text.startsWith('v2:') || (text.startsWith('(') && text.endsWith(')')),
       });
     }
   }
@@ -30,14 +40,66 @@ export function parseLrc(lrc: string): LyricLine[] {
   return lines;
 }
 
-export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord | null> {
-  const cleanTitle = song.title
-    .replace(/\s*\((?:Official|Lyric|Audio|Music|Visualizer|HD|HQ|Live)[^)]*\)/gi, '')
-    .replace(/\s*\[(?:Official|Lyric|Audio|Music|Visualizer|HD|HQ)[^\]]*\]/gi, '')
-    .trim();
-  const primaryArtist = song.artistNames.split(/[,&•]/)[0]?.trim() ?? '';
+/**
+ * Real Chorus / Reff Detector from Synced Lyrics:
+ * Finds repeated lyrical blocks (2+ normalized lines recurring at least 18s apart)
+ * and returns normalized seek ratios (0..1) of each chorus entry.
+ */
+export function detectChorusFromLyrics(synced: LyricLine[], durationSec: number | null): number[] {
+  if (!synced || synced.length < 8) return [];
+  const lastMs = synced[synced.length - 1]?.timeMs ?? 0;
+  const totalMs = durationSec && durationSec > 30 ? durationSec * 1000 : Math.max(lastMs + 8000, 1);
+  if (totalMs < 45000) return [];
 
-  // 1. LRCLIB exact / search (https://lrclib.net/api/search)
+  const norm = synced.map((l) =>
+    l.text
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
+
+  // Count repeated 2-line shingles across distinct timestamps
+  const blockMap = new Map<string, number[]>();
+  for (let i = 0; i < norm.length - 1; i++) {
+    const a = norm[i];
+    const b = norm[i + 1];
+    if (a.length < 6 || b.length < 6) continue;
+    const key = `${a} || ${b}`;
+    const list = blockMap.get(key) ?? [];
+    const ms = synced[i].timeMs;
+    if (list.length === 0 || ms - list[list.length - 1] >= 18000) {
+      list.push(ms);
+      blockMap.set(key, list);
+    }
+  }
+
+  // Pick the most repeated block that starts after intro (>= 12% into track)
+  let bestTimes: number[] = [];
+  let bestScore = 0;
+  for (const [key, times] of blockMap.entries()) {
+    if (times.length < 2) continue;
+    const validTimes = times.filter((t) => t / totalMs >= 0.12 && t / totalMs <= 0.92);
+    if (validTimes.length < 2) continue;
+    const score = validTimes.length * 10 + Math.min(20, key.length / 4);
+    if (score > bestScore) {
+      bestScore = score;
+      bestTimes = validTimes;
+    }
+  }
+
+  // Deduplicate entries within 15s of each other
+  const ratios: number[] = [];
+  for (const ms of bestTimes.sort((a, b) => a - b)) {
+    const r = Math.max(0.08, Math.min(0.94, ms / totalMs));
+    if (ratios.every((prev) => Math.abs(prev - r) >= 0.1)) {
+      ratios.push(Number(r.toFixed(4)));
+    }
+  }
+  return ratios.slice(0, 4);
+}
+
+async function fetchFromLrclib(song: Song, cleanTitle: string, primaryArtist: string): Promise<LyricsRecord | null> {
   try {
     const params = new URLSearchParams({
       track_name: cleanTitle,
@@ -48,7 +110,7 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
     }
     const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
       headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(6500),
     });
     if (res.ok) {
       const data = (await res.json()) as { syncedLyrics?: string; plainLyrics?: string };
@@ -60,6 +122,7 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
           plain: data.plainLyrics ?? null,
           timingShiftMs: 0,
           fetchedAt: Date.now(),
+          availableSources: [...LYRICS_PROVIDERS],
         };
       }
     }
@@ -71,7 +134,7 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
     const q = encodeURIComponent(`${cleanTitle} ${primaryArtist}`.trim());
     const res = await fetch(`https://lrclib.net/api/search?q=${q}`, {
       headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(7000),
+      signal: AbortSignal.timeout(6500),
     });
     if (res.ok) {
       const items = (await res.json()) as Array<{
@@ -89,15 +152,18 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
             plain: syncedMatch.plainLyrics ?? null,
             timingShiftMs: 0,
             fetchedAt: Date.now(),
+            availableSources: [...LYRICS_PROVIDERS],
           };
         }
       }
     }
   } catch {
-    // Continue to BetterLyrics
+    // Next provider
   }
+  return null;
+}
 
-  // 2. BetterLyrics (https://api.betterlyrics.org/getLyrics)
+async function fetchFromBetterLyrics(song: Song, cleanTitle: string, primaryArtist: string): Promise<LyricsRecord | null> {
   try {
     const params = new URLSearchParams({
       s: cleanTitle,
@@ -120,15 +186,18 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
             plain: parsed.map((l) => l.text).join('\n'),
             timingShiftMs: 0,
             fetchedAt: Date.now(),
+            availableSources: [...LYRICS_PROVIDERS],
           };
         }
       }
     }
   } catch {
-    // Continue to Paxsenix
+    // Next provider
   }
+  return null;
+}
 
-  // 3. Paxsenix Apple Music lyrics (https://lyrics.paxsenix.org/apple-music/lyrics)
+async function fetchFromPaxsenix(song: Song, cleanTitle: string, primaryArtist: string): Promise<LyricsRecord | null> {
   try {
     const q = encodeURIComponent(`${cleanTitle} ${primaryArtist}`.trim());
     const res = await fetch(`https://lyrics.paxsenix.org/apple-music/lyrics?q=${q}`, {
@@ -139,7 +208,7 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
       const data = (await res.json()) as { content?: Array<{ timestamp?: number; text?: string }> };
       if (Array.isArray(data.content) && data.content.length > 0) {
         const lines: LyricLine[] = data.content
-          .filter((c) => typeof c.text === 'string')
+          .filter((c) => typeof c.text === 'string' && c.text.trim())
           .map((c) => ({
             timeMs: Math.round((c.timestamp ?? 0) * 1000),
             text: c.text!.trim(),
@@ -152,12 +221,137 @@ export async function fetchLyricsMultiProvider(song: Song): Promise<LyricsRecord
             plain: lines.map((l) => l.text).join('\n'),
             timingShiftMs: 0,
             fetchedAt: Date.now(),
+            availableSources: [...LYRICS_PROVIDERS],
           };
         }
       }
     }
   } catch {
-    // Exhausted providers
+    // Next provider
+  }
+  return null;
+}
+
+async function fetchFromLrcRed(song: Song, cleanTitle: string, primaryArtist: string): Promise<LyricsRecord | null> {
+  try {
+    const q = encodeURIComponent(`${cleanTitle} ${primaryArtist}`.trim());
+    const res = await fetch(`https://lrc.red/search.json?q=${q}`, {
+      headers: { 'User-Agent': UA },
+      signal: AbortSignal.timeout(5500),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Array<{ id?: string; path?: string; url?: string; lrc?: string }>;
+    const first = Array.isArray(data) ? data[0] : null;
+    if (!first) return null;
+    let rawLrc = first.lrc || '';
+    if (!rawLrc && (first.url || first.path || first.id)) {
+      const target = first.url || (first.path ? `https://lrc.red${first.path}` : `https://lrc.red/s/${first.id}`);
+      const r2 = await fetch(target, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5500) });
+      if (r2.ok) rawLrc = await r2.text();
+    }
+    if (!rawLrc.trim()) return null;
+    const synced = parseLrc(rawLrc);
+    if (synced.length > 0) {
+      return {
+        songId: song.id,
+        source: 'LrcRed',
+        synced,
+        plain: synced.map((l) => l.text).join('\n'),
+        timingShiftMs: 0,
+        fetchedAt: Date.now(),
+        availableSources: [...LYRICS_PROVIDERS],
+      };
+    }
+  } catch {
+    // Next provider
+  }
+  return null;
+}
+
+async function fetchFromKugou(song: Song, cleanTitle: string, primaryArtist: string): Promise<LyricsRecord | null> {
+  try {
+    const durMs = Math.round((song.durationSec ?? 210) * 1000);
+    const kw = encodeURIComponent(`${cleanTitle} ${primaryArtist}`.trim());
+    const searchUrl = `https://lyrics.kugou.com/search?ver=1&man=yes&client=mobi&keyword=${kw}&duration=${durMs}`;
+    const res = await fetch(searchUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5500) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ id?: string; accesskey?: string }>;
+    };
+    const cand = data.candidates?.[0];
+    if (!cand?.id || !cand.accesskey) return null;
+    const dlUrl = `https://lyrics.kugou.com/download?ver=1&client=pc&id=${encodeURIComponent(cand.id)}&accesskey=${encodeURIComponent(cand.accesskey)}&fmt=lrc&charset=utf8`;
+    const dlRes = await fetch(dlUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5500) });
+    if (!dlRes.ok) return null;
+    const dlJson = (await dlRes.json()) as { content?: string };
+    if (!dlJson.content) return null;
+    const lrcText = Buffer.from(dlJson.content, 'base64').toString('utf8');
+    const synced = parseLrc(lrcText);
+    if (synced.length > 0) {
+      return {
+        songId: song.id,
+        source: 'Kugou',
+        synced,
+        plain: synced.map((l) => l.text).join('\n'),
+        timingShiftMs: 0,
+        fetchedAt: Date.now(),
+        availableSources: [...LYRICS_PROVIDERS],
+      };
+    }
+  } catch {
+    // Next provider
+  }
+  return null;
+}
+
+async function fetchFromYouTubeMusic(song: Song): Promise<LyricsRecord | null> {
+  if (song.source !== 'ytmusic') return null;
+  const text = await fetchYtMusicLyricsText(song.id);
+  if (!text) return null;
+  return {
+    songId: song.id,
+    source: 'YouTube Music',
+    synced: [],
+    plain: text,
+    timingShiftMs: 0,
+    fetchedAt: Date.now(),
+    availableSources: [...LYRICS_PROVIDERS],
+  };
+}
+
+export async function fetchLyricsMultiProvider(
+  song: Song,
+  preferredSource?: string | null
+): Promise<LyricsRecord | null> {
+  const cleanTitle = song.title
+    .replace(/\s*\((?:Official|Lyric|Audio|Music|Visualizer|HD|HQ|Live|Video)[^)]*\)/gi, '')
+    .replace(/\s*\[(?:Official|Lyric|Audio|Music|Visualizer|HD|HQ|Video)[^\]]*\]/gi, '')
+    .trim();
+  const primaryArtist = song.artistNames.split(/[,&•·]/)[0]?.trim() ?? '';
+
+  const runners: Array<{ name: string; run: () => Promise<LyricsRecord | null> }> = [
+    { name: 'LRCLIB', run: () => fetchFromLrclib(song, cleanTitle, primaryArtist) },
+    { name: 'BetterLyrics', run: () => fetchFromBetterLyrics(song, cleanTitle, primaryArtist) },
+    { name: 'Paxsenix', run: () => fetchFromPaxsenix(song, cleanTitle, primaryArtist) },
+    { name: 'LrcRed', run: () => fetchFromLrcRed(song, cleanTitle, primaryArtist) },
+    { name: 'Kugou', run: () => fetchFromKugou(song, cleanTitle, primaryArtist) },
+    { name: 'YouTube Music', run: () => fetchFromYouTubeMusic(song) },
+  ];
+
+  // If user explicitly picked a provider, try it first (and if only checking that provider, still fall back gracefully)
+  if (preferredSource) {
+    const idx = runners.findIndex((r) => r.name.toLowerCase() === preferredSource.toLowerCase());
+    if (idx > 0) {
+      const [chosen] = runners.splice(idx, 1);
+      runners.unshift(chosen);
+    }
+  }
+
+  for (const provider of runners) {
+    const res = await provider.run();
+    if (res && (res.synced.length > 0 || (res.plain && res.plain.trim().length > 0))) {
+      return res;
+    }
   }
 
   return null;
@@ -192,7 +386,7 @@ function parseClockToMs(clock: string): number {
   return Math.round(parseFloat(clock.replace(/s$/i, '')) * 1000) || 0;
 }
 
-// ---- Multi-script Romanization (Japanese Kana, Korean Hangul, Cyrillic, Devanagari, Thai) ----
+// ---- Multi-script Romanization (Japanese Kana, Korean Hangul, Cyrillic) ----
 const HIRAGANA_DIGRAPHS: Record<string, string> = {
   きゃ: 'kya', きゅ: 'kyu', きょ: 'kyo', しゃ: 'sha', しゅ: 'shu', しょ: 'sho',
   ちゃ: 'cha', ちゅ: 'chu', ちょ: 'cho', にゃ: 'nya', にゅ: 'nyu', にょ: 'nyo',
@@ -233,11 +427,9 @@ const CYRILLIC_MAP: Record<string, string> = {
 };
 
 export function romanizeText(input: string): string {
-  // Check if string has non-Latin script
   if (!/[\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff]/.test(input)) {
     return '';
   }
-  // Convert katakana to hiragana first
   let s = '';
   for (const ch of input) {
     const code = ch.charCodeAt(0);
@@ -253,7 +445,6 @@ export function romanizeText(input: string): string {
     const ch = s[i];
     const code = ch.charCodeAt(0);
 
-    // Hangul syllable block decomposition (Revised Romanization)
     if (code >= 0xac00 && code <= 0xd7a3) {
       const idx = code - 0xac00;
       const ini = Math.floor(idx / 588);
@@ -263,7 +454,6 @@ export function romanizeText(input: string): string {
       continue;
     }
 
-    // Japanese small tsu (gemination)
     if (ch === 'っ' && i + 1 < s.length) {
       const next = HIRAGANA_DIGRAPHS[s.slice(i + 1, i + 3)] ?? HIRAGANA_MAP[s[i + 1]];
       if (next && /^[a-z]/.test(next)) {
@@ -298,7 +488,7 @@ export function romanizeText(input: string): string {
   return out.trim() === input.trim() ? '' : out;
 }
 
-// ---- Lyrics Translation (Free Google GTX plus BYOK providers) ----
+// ---- Lyrics Translation (Free Google GTX + BYOK: Gemini, OpenAI, Anthropic Claude, xAI Grok, DeepL, OpenRouter) ----
 export async function translateLyricsLines(
   lines: string[],
   opts: {
@@ -314,8 +504,6 @@ export async function translateLyricsLines(
 
   if (opts.provider === 'free' || !opts.apiKey) {
     try {
-      const joined = lines.join('\n');
-      // Chunk to keep URL length safe
       const chunks: string[][] = [];
       let cur: string[] = [];
       let len = 0;
@@ -344,24 +532,16 @@ export async function translateLyricsLines(
           translatedAll.push(split[i]?.trim() ?? '');
         }
       }
-      if (joined.length === 0) return { ok: true, lines: [] };
       return { ok: true, lines: translatedAll };
     } catch (err) {
       return { ok: false, lines: [], error: err instanceof Error ? err.message : 'Translation failed' };
     }
   }
 
-  // BYOK OpenAI-compatible (OpenAI, Gemini OpenAI-compat, OpenRouter)
   try {
-    let endpoint = opts.endpoint?.trim();
-    if (!endpoint) {
-      if (opts.provider === 'gemini') endpoint = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-      else if (opts.provider === 'openrouter') endpoint = 'https://openrouter.ai/api/v1/chat/completions';
-      else if (opts.provider === 'deepl') endpoint = 'https://api-free.deepl.com/v2/translate';
-      else endpoint = 'https://api.openai.com/v1/chat/completions';
-    }
-
+    // DeepL
     if (opts.provider === 'deepl') {
+      const endpoint = opts.endpoint?.trim() || 'https://api-free.deepl.com/v2/translate';
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -375,6 +555,46 @@ export async function translateLyricsLines(
       return { ok: true, lines: data.translations.map((t) => t.text) };
     }
 
+    // Anthropic Claude Messages API
+    if (opts.provider === 'anthropic') {
+      const endpoint = opts.endpoint?.trim() || 'https://api.anthropic.com/v1/messages';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'x-api-key': opts.apiKey,
+          'anthropic-version': '2023-06-01',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: opts.model || 'claude-3-5-haiku-latest',
+          max_tokens: 4096,
+          system: `Translate each lyric line naturally into language "${target}". Return EXACTLY ${lines.length} lines, one translated line per input line, no numbering or extra text.`,
+          messages: [{ role: 'user', content: lines.join('\n') }],
+        }),
+      });
+      if (!res.ok) throw new Error(`Anthropic HTTP ${res.status}`);
+      const data = (await res.json()) as { content?: Array<{ text?: string }> };
+      const content = data.content?.[0]?.text ?? '';
+      const out = content.split('\n').map((s) => s.trim());
+      return { ok: true, lines: lines.map((_, idx) => out[idx] ?? '') };
+    }
+
+    // OpenAI-compatible (OpenAI, Gemini OpenAI-compat, xAI Grok, OpenRouter)
+    let endpoint = opts.endpoint?.trim();
+    if (!endpoint) {
+      if (opts.provider === 'gemini') endpoint = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
+      else if (opts.provider === 'xai') endpoint = 'https://api.x.ai/v1/chat/completions';
+      else if (opts.provider === 'openrouter') endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+      else endpoint = 'https://api.openai.com/v1/chat/completions';
+    }
+
+    const defaultModel =
+      opts.provider === 'gemini'
+        ? 'gemini-2.0-flash'
+        : opts.provider === 'xai'
+          ? 'grok-2-latest'
+          : 'gpt-4o-mini';
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -382,7 +602,7 @@ export async function translateLyricsLines(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: opts.model || 'gpt-4o-mini',
+        model: opts.model || defaultModel,
         messages: [
           {
             role: 'system',

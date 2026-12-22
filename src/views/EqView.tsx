@@ -1,6 +1,6 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AUTOEQ_PRESETS, EQ_FREQUENCIES } from '@shared/autoeq';
-import type { EqConfig } from '@shared/types';
+import type { EqConfig, EqUserPreset } from '@shared/types';
 import { audioDsp } from '../audio/dspEngine';
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
@@ -22,10 +22,51 @@ export function EqView() {
   } = useApp();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [presetNameInput, setPresetNameInput] = useState('');
   const eq = settings.eq;
+  const userPresets = settings.userEqPresets ?? [];
+  const isId = settings.language === 'id';
 
   const patchEq = (patch: Partial<EqConfig>) => {
     updateSettings({ eq: { ...eq, ...patch } });
+  };
+
+  const handleSaveUserPreset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = presetNameInput.trim();
+    if (!name) return;
+    const item: EqUserPreset = {
+      id: `user_eq_${Date.now()}`,
+      name,
+      preampDb: eq.preampDb,
+      bands: [...eq.bands],
+      bassWarmthDb: eq.bassWarmthDb,
+      roomWet: eq.roomWet,
+      createdAt: Date.now(),
+    };
+    await updateSettings({
+      userEqPresets: [item, ...userPresets],
+      eq: { ...eq, enabled: true, presetId: item.id, presetName: item.name },
+    });
+    setPresetNameInput('');
+    showToast(isId ? `Preset "${name}" tersimpan.` : `Saved preset "${name}".`);
+  };
+
+  const applyUserPreset = (p: EqUserPreset) => {
+    patchEq({
+      enabled: true,
+      presetId: p.id,
+      presetName: p.name,
+      preampDb: p.preampDb,
+      bands: [...p.bands],
+      ...(p.bassWarmthDb != null ? { bassWarmthDb: p.bassWarmthDb } : {}),
+      ...(p.roomWet != null ? { roomWet: p.roomWet } : {}),
+    });
+  };
+
+  const deleteUserPreset = async (id: string) => {
+    await updateSettings({ userEqPresets: userPresets.filter((p) => p.id !== id) });
+    showToast(isId ? 'Preset dihapus.' : 'Preset deleted.');
   };
 
   // Real-time Web Audio spectrum canvas
@@ -320,6 +361,49 @@ export function EqView() {
           </div>
         </section>
       </div>
+
+      {/* Custom User EQ Presets (Auvalys EqUserPreset parity) */}
+      <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h3 className="section-title" style={{ fontSize: 16 }}>
+          {isId ? 'Preset Buatan Kamu' : 'Your Custom EQ Presets'}
+        </h3>
+        <form className="form-row" onSubmit={handleSaveUserPreset}>
+          <input
+            type="text"
+            className="text-input"
+            value={presetNameInput}
+            onChange={(e) => setPresetNameInput(e.target.value)}
+            placeholder={isId ? 'Nama preset baru (mis. IEM Malam)...' : 'New preset name (e.g. Late Night IEM)...'}
+          />
+          <button type="submit" className="btn-primary" disabled={!presetNameInput.trim()}>
+            {isId ? 'Simpan EQ Ini' : 'Save Current EQ'}
+          </button>
+        </form>
+        {userPresets.length > 0 && (
+          <div className="preset-chips">
+            {userPresets.map((up) => (
+              <div key={up.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  type="button"
+                  className={`preset-chip${eq.presetId === up.id ? ' active' : ''}`}
+                  onClick={() => applyUserPreset(up)}
+                >
+                  {up.name}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ minHeight: 26, padding: '0 6px', fontSize: 12 }}
+                  onClick={() => deleteUserPreset(up.id)}
+                  aria-label={`Delete ${up.name}`}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* AutoEq Presets */}
       <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

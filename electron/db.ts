@@ -3,15 +3,19 @@ import path from 'node:path';
 import initSqlJs, { type Database } from 'sql.js';
 import type {
   AppSettings,
+  ChordAnalysisResult,
   ChordSheet,
   DownloadItem,
   LyricsRecord,
+  PersistedQueueState,
   PlayHistoryItem,
   Playlist,
   RoutineRule,
   Song,
+  SongMood,
   StatsSnapshot,
   TebakScoreEntry,
+  VibeBucket,
 } from '../shared/types';
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -28,6 +32,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   audioQuality: 'clear',
   crossfadeSec: 0,
   gapless: true,
+  autoplay: true,
+  smartShuffle: true,
+  restoreQueue: true,
+  queueUnique: true,
+  queueLocked: false,
+  sleepFadeOut: true,
+  hideExplicit: false,
+  contentCountry: 'ID',
   saveHistory: true,
   saveSearches: true,
   lyricsFontSize: 21,
@@ -47,6 +59,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   profileName: '',
   profileAvatar: '',
+  userEqPresets: [],
   eq: {
     enabled: false,
     presetId: 'flat',
@@ -282,6 +295,41 @@ CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT NOT NULL PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS song_mood (
+  songId TEXT NOT NULL PRIMARY KEY,
+  energy REAL NOT NULL,
+  pulse REAL NOT NULL,
+  bpm REAL NOT NULL,
+  bassShare REAL NOT NULL,
+  brightShare REAL NOT NULL,
+  levelDb REAL NOT NULL,
+  styleTag TEXT NOT NULL DEFAULT 'mid',
+  updatedAt INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS artist_mood (
+  artistKey TEXT NOT NULL PRIMARY KEY,
+  energy REAL NOT NULL,
+  pulse REAL NOT NULL,
+  bpm REAL NOT NULL,
+  sampleCount INTEGER NOT NULL DEFAULT 1,
+  updatedAt INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blocked_song (
+  songId TEXT NOT NULL PRIMARY KEY,
+  blockedAt INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chord_analysis (
+  songId TEXT NOT NULL PRIMARY KEY,
+  keyLabel TEXT NOT NULL,
+  bpm REAL NOT NULL,
+  segmentsJson TEXT NOT NULL,
+  chorusJson TEXT NOT NULL,
+  analyzedAt INTEGER NOT NULL
+);
 `;
 
 export class AuvaStore {
@@ -398,6 +446,7 @@ export class AuvaStore {
               : [...DEFAULT_SETTINGS.eq.bands],
         },
         localFolders: Array.isArray(parsed.localFolders) ? parsed.localFolders : [],
+        userEqPresets: Array.isArray(parsed.userEqPresets) ? parsed.userEqPresets : [],
       };
     } catch {
       return { ...DEFAULT_SETTINGS, eq: { ...DEFAULT_SETTINGS.eq } };
@@ -671,6 +720,15 @@ export class AuvaStore {
     const row = this.queryOne<Record<string, unknown>>('SELECT * FROM lyrics WHERE songId = ?', [songId]);
     if (!row) return null;
     try {
+      let cachedTranslation: string[] | null = null;
+      if (row.translation) {
+        try {
+          const parsedTr = JSON.parse(String(row.translation));
+          if (Array.isArray(parsedTr)) cachedTranslation = parsedTr.map(String);
+        } catch {
+          cachedTranslation = String(row.translation).split('\n');
+        }
+      }
       return {
         songId: String(row.songId),
         source: String(row.source),
@@ -679,6 +737,7 @@ export class AuvaStore {
         timingShiftMs: Number(row.timingShiftMs ?? 0),
         fetchedAt: Number(row.fetchedAt ?? 0),
         translationLang: row.translationLang ? String(row.translationLang) : null,
+        cachedTranslation,
       };
     } catch {
       return null;
@@ -686,9 +745,13 @@ export class AuvaStore {
   }
 
   saveLyrics(record: LyricsRecord): void {
+    const existing = this.queryOne<{ translation: string | null; translationLang: string | null }>(
+      'SELECT translation, translationLang FROM lyrics WHERE songId = ?',
+      [record.songId]
+    );
     this.exec(
       `INSERT OR REPLACE INTO lyrics (songId, source, synced, plain, timingShiftMs, pinned, fetchedAt, translation, translationLang, translationKind, romanize)
-       VALUES (?, ?, ?, ?, ?, 0, ?, NULL, ?, NULL, 0)`,
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, 0)`,
       [
         record.songId,
         record.source,
@@ -696,13 +759,226 @@ export class AuvaStore {
         record.plain ?? null,
         record.timingShiftMs ?? 0,
         record.fetchedAt ?? Date.now(),
-        record.translationLang ?? null,
+        record.cachedTranslation ? JSON.stringify(record.cachedTranslation) : existing?.translation ?? null,
+        record.translationLang ?? existing?.translationLang ?? null,
       ]
     );
   }
 
+  saveLyricsTranslation(songId: string, lang: string, lines: string[]): void {
+    this.exec('UPDATE lyrics SET translation = ?, translationLang = ? WHERE songId = ?', [
+      JSON.stringify(lines),
+      lang,
+      songId,
+    ]);
+  }
+
+  saveLyricsPick(songId: string, source: string): void {
+    this.exec('INSERT OR REPLACE INTO lyrics_pick (songId, source, pickedAt) VALUES (?, ?, ?)', [
+      songId,
+      source,
+      Date.now(),
+    ]);
+  }
+
+  getLyricsPick(songId: string): string | null {
+    const row = this.queryOne<{ source: string }>('SELECT source FROM lyrics_pick WHERE songId = ?', [songId]);
+    return row?.source ?? null;
+  }
+
   updateLyricsShift(songId: string, shiftMs: number): void {
     this.exec('UPDATE lyrics SET timingShiftMs = ? WHERE songId = ?', [Math.round(shiftMs), songId]);
+  }
+
+  // ---- MoodBook, MixBook (related_song), Blocked Songs, Queue Persistence, Chord Analysis ----
+  saveSongMood(mood: SongMood, artistNames?: string): void {
+    const now = mood.updatedAt || Date.now();
+    this.exec(
+      `INSERT OR REPLACE INTO song_mood (songId, energy, pulse, bpm, bassShare, brightShare, levelDb, styleTag, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        mood.songId,
+        mood.energy,
+        mood.pulse,
+        mood.bpm,
+        mood.bassShare,
+        mood.brightShare,
+        mood.levelDb,
+        mood.styleTag,
+        now,
+      ]
+    );
+    const artistKey = (artistNames || '')
+      .split(/[,&•·]|feat\.|ft\./i)[0]
+      .trim()
+      .toLowerCase();
+    if (artistKey) {
+      const existing = this.queryOne<{ energy: number; pulse: number; bpm: number; sampleCount: number }>(
+        'SELECT energy, pulse, bpm, sampleCount FROM artist_mood WHERE artistKey = ?',
+        [artistKey]
+      );
+      if (existing) {
+        const n = Math.min(20, Number(existing.sampleCount || 1));
+        const nextEnergy = (Number(existing.energy) * n + mood.energy) / (n + 1);
+        const nextPulse = (Number(existing.pulse) * n + mood.pulse) / (n + 1);
+        const nextBpm = (Number(existing.bpm) * n + mood.bpm) / (n + 1);
+        this.exec(
+          `INSERT OR REPLACE INTO artist_mood (artistKey, energy, pulse, bpm, sampleCount, updatedAt)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [artistKey, nextEnergy, nextPulse, nextBpm, n + 1, now]
+        );
+      } else {
+        this.exec(
+          `INSERT OR REPLACE INTO artist_mood (artistKey, energy, pulse, bpm, sampleCount, updatedAt)
+           VALUES (?, ?, ?, ?, 1, ?)`,
+          [artistKey, mood.energy, mood.pulse, mood.bpm, now]
+        );
+      }
+    }
+  }
+
+  getSongMood(songId: string): SongMood | null {
+    const r = this.queryOne<Record<string, unknown>>('SELECT * FROM song_mood WHERE songId = ?', [songId]);
+    if (!r) return null;
+    return {
+      songId: String(r.songId),
+      energy: Number(r.energy),
+      pulse: Number(r.pulse),
+      bpm: Number(r.bpm),
+      bassShare: Number(r.bassShare),
+      brightShare: Number(r.brightShare),
+      levelDb: Number(r.levelDb),
+      styleTag: (String(r.styleTag) as VibeBucket) || 'mid',
+      updatedAt: Number(r.updatedAt),
+    };
+  }
+
+  getArtistMood(artistKey: string): { energy: number; pulse: number; bpm: number; sampleCount: number } | null {
+    const r = this.queryOne<Record<string, unknown>>('SELECT * FROM artist_mood WHERE artistKey = ?', [
+      artistKey.toLowerCase(),
+    ]);
+    if (!r) return null;
+    return {
+      energy: Number(r.energy),
+      pulse: Number(r.pulse),
+      bpm: Number(r.bpm),
+      sampleCount: Number(r.sampleCount || 1),
+    };
+  }
+
+  saveRelatedSongs(songId: string, relatedIds: string[]): void {
+    if (!songId || relatedIds.length === 0) return;
+    this.exec('DELETE FROM related_song WHERE songId = ?', [songId]);
+    relatedIds.slice(0, 30).forEach((relId, idx) => {
+      if (!relId || relId === songId) return;
+      this.exec(
+        'INSERT OR REPLACE INTO related_song (songId, relatedId, position) VALUES (?, ?, ?)',
+        [songId, relId, idx]
+      );
+    });
+  }
+
+  getRelatedSongIds(songId: string): string[] {
+    const rows = this.queryAll<{ relatedId: string }>(
+      'SELECT relatedId FROM related_song WHERE songId = ? ORDER BY position ASC',
+      [songId]
+    );
+    return rows.map((r) => String(r.relatedId));
+  }
+
+  // Auvalys MixBook neighbourEnergyOf: infer energy/pulse/bpm from connected songs in related_song graph
+  getNeighbourMood(songId: string): { energy: number; pulse: number; bpm: number } | null {
+    const rows = this.queryAll<{ energy: number; pulse: number; bpm: number }>(
+      `SELECT m.energy, m.pulse, m.bpm
+       FROM song_mood m
+       WHERE m.songId IN (
+         SELECT relatedId FROM related_song WHERE songId = ?
+         UNION
+         SELECT songId FROM related_song WHERE relatedId = ?
+       )
+       LIMIT 16`,
+      [songId, songId]
+    );
+    if (rows.length === 0) return null;
+    let e = 0;
+    let p = 0;
+    let b = 0;
+    for (const r of rows) {
+      e += Number(r.energy);
+      p += Number(r.pulse);
+      b += Number(r.bpm);
+    }
+    return { energy: e / rows.length, pulse: p / rows.length, bpm: b / rows.length };
+  }
+
+  toggleBlockSong(songId: string): { blocked: boolean } {
+    const exists = this.queryOne<{ songId: string }>('SELECT songId FROM blocked_song WHERE songId = ?', [songId]);
+    if (exists) {
+      this.exec('DELETE FROM blocked_song WHERE songId = ?', [songId]);
+      return { blocked: false };
+    }
+    this.exec('INSERT OR REPLACE INTO blocked_song (songId, blockedAt) VALUES (?, ?)', [songId, Date.now()]);
+    return { blocked: true };
+  }
+
+  getBlockedSongIds(): string[] {
+    return this.queryAll<{ songId: string }>('SELECT songId FROM blocked_song').map((r) => String(r.songId));
+  }
+
+  getQueueState(): PersistedQueueState | null {
+    const row = this.queryOne<{ value: string }>('SELECT value FROM app_settings WHERE key = ?', ['queue_state']);
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as PersistedQueueState;
+      if (!Array.isArray(parsed.queue)) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  saveQueueState(state: PersistedQueueState): void {
+    const trimmed: PersistedQueueState = {
+      ...state,
+      queue: state.queue.slice(0, 120),
+      updatedAt: Date.now(),
+    };
+    this.exec('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)', [
+      'queue_state',
+      JSON.stringify(trimmed),
+    ]);
+  }
+
+  getChordAnalysis(songId: string): ChordAnalysisResult | null {
+    const row = this.queryOne<Record<string, unknown>>('SELECT * FROM chord_analysis WHERE songId = ?', [songId]);
+    if (!row) return null;
+    try {
+      return {
+        songId: String(row.songId),
+        keyLabel: String(row.keyLabel),
+        bpm: Number(row.bpm),
+        segments: JSON.parse(String(row.segmentsJson || '[]')),
+        chorusRatios: JSON.parse(String(row.chorusJson || '[]')),
+        analyzedAt: Number(row.analyzedAt || 0),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  saveChordAnalysis(analysis: ChordAnalysisResult): void {
+    this.exec(
+      `INSERT OR REPLACE INTO chord_analysis (songId, keyLabel, bpm, segmentsJson, chorusJson, analyzedAt)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        analysis.songId,
+        analysis.keyLabel,
+        analysis.bpm,
+        JSON.stringify(analysis.segments),
+        JSON.stringify(analysis.chorusRatios),
+        analysis.analyzedAt || Date.now(),
+      ]
+    );
   }
 
   // ---- Play events & Real Stats ----
