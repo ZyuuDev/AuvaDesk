@@ -336,10 +336,22 @@ export class AuvaStore {
   private db!: Database;
   private dbPath: string;
   private saveTimer: NodeJS.Timeout | null = null;
+  private mediaBaseUrl = '';
 
   constructor(userDataDir: string) {
     fs.mkdirSync(userDataDir, { recursive: true });
     this.dbPath = path.join(userDataDir, 'auvadesk.db');
+  }
+
+  setMediaBaseUrl(url: string): void {
+    this.mediaBaseUrl = url;
+  }
+
+  private normalizeLocalCoverUrl(url: string | null): string | null {
+    if (!url || !this.mediaBaseUrl) return url;
+    const match = url.match(/^http:\/\/127\.0\.0\.1:\d+\/[^/]+\/cover\/(.+)$/);
+    if (!match) return url;
+    return `${this.mediaBaseUrl}/cover/${match[1]}`;
   }
 
   async init(): Promise<void> {
@@ -380,8 +392,19 @@ export class AuvaStore {
     });
 
     if (fs.existsSync(this.dbPath)) {
-      const buf = fs.readFileSync(this.dbPath);
-      this.db = new SQL.Database(buf);
+      try {
+        const buf = fs.readFileSync(this.dbPath);
+        this.db = new SQL.Database(buf);
+        // Verify database integrity with a quick schema check
+        this.db.run('SELECT name FROM sqlite_master LIMIT 1');
+      } catch {
+        // Recover cleanly if database file was truncated/corrupted instead of blocking app startup
+        const backupPath = `${this.dbPath}.corrupt.${Date.now()}`;
+        try {
+          fs.renameSync(this.dbPath, backupPath);
+        } catch {}
+        this.db = new SQL.Database();
+      }
     } else {
       this.db = new SQL.Database();
     }
@@ -401,10 +424,22 @@ export class AuvaStore {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    const data = this.db.export();
-    const tmpPath = `${this.dbPath}.tmp`;
-    fs.writeFileSync(tmpPath, Buffer.from(data));
-    fs.renameSync(tmpPath, this.dbPath);
+    try {
+      const buf = Buffer.from(this.db.export());
+      const tmpPath = `${this.dbPath}.tmp`;
+      fs.writeFileSync(tmpPath, buf);
+      try {
+        fs.renameSync(tmpPath, this.dbPath);
+      } catch {
+        // Fallback when Windows antivirus briefly locks rename target
+        fs.writeFileSync(this.dbPath, buf);
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {}
+      }
+    } catch (err) {
+      console.error('[AuvaStore] Failed to persist database:', err);
+    }
   }
 
   private queryAll<T = Record<string, unknown>>(sql: string, params: unknown[] = []): T[] {
@@ -474,7 +509,7 @@ export class AuvaStore {
       albumId: r.albumId ? String(r.albumId) : null,
       albumTitle: r.albumTitle ? String(r.albumTitle) : null,
       durationSec: r.durationSec != null ? Number(r.durationSec) : null,
-      thumbnailUrl: r.thumbnailUrl ? String(r.thumbnailUrl) : null,
+      thumbnailUrl: this.normalizeLocalCoverUrl(r.thumbnailUrl ? String(r.thumbnailUrl) : null),
       explicit: Boolean(r.explicit),
       isVideo: Boolean(r.isVideo),
       likedAt: r.likedAt != null ? Number(r.likedAt) : null,
@@ -571,7 +606,7 @@ export class AuvaStore {
       id: String(r.id),
       title: String(r.title),
       author: r.author ? String(r.author) : null,
-      thumbnailUrl: r.thumbnailUrl ? String(r.thumbnailUrl) : null,
+      thumbnailUrl: this.normalizeLocalCoverUrl(r.thumbnailUrl ? String(r.thumbnailUrl) : null),
       remoteId: r.remoteId ? String(r.remoteId) : null,
       editable: Boolean(r.editable),
       pinned: Boolean(r.pinned),

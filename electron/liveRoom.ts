@@ -223,7 +223,10 @@ export class LiveRoomManager {
       this.pollTimer = null;
     }
     if (this.server) {
-      this.server.close();
+      try {
+        this.server.close();
+        this.server.closeAllConnections?.();
+      } catch {}
       this.server = null;
     }
     this.state = {

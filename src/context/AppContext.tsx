@@ -370,6 +370,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const radioContinuationRef = useRef<string | null>(null);
   const radioRelatedBrowseRef = useRef<string | null>(null);
   const radioRequestTokenRef = useRef(0);
+  const playRequestTokenRef = useRef(0);
+  const lyricsRequestTokenRef = useRef(0);
   const moodAccRef = useRef(new LiveMoodAccumulator());
   const streamInfoRef = useRef<StreamInfo | null>(null);
   streamInfoRef.current = streamInfo;
@@ -640,6 +642,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Fetch lyrics + romanization + cached/auto translation + real chorus detection from synced lyrics
   const refreshLyrics = useCallback(async (song?: Song | null, preferredSource?: string | null) => {
+    const reqToken = ++lyricsRequestTokenRef.current;
     const target = song ?? currentSongRef.current;
     if (!target || !window.auva) {
       setLyrics(null);
@@ -651,10 +654,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTranslatedLines([]);
     try {
       const rec = await window.auva.getLyrics(target, preferredSource ?? null);
+      if (lyricsRequestTokenRef.current !== reqToken) return;
       setLyrics(rec);
       if (rec) {
         const rawLines = rec.synced.length > 0 ? rec.synced.map((l) => l.text) : (rec.plain ?? '').split('\n');
         const rom = await window.auva.romanizeLines(rawLines);
+        if (lyricsRequestTokenRef.current !== reqToken) return;
         setRomanizedLines(rom);
 
         // Compute real chorus / reff marks from repeated synced lyrics blocks
@@ -681,18 +686,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               songId: target.id,
             })
             .then((tr) => {
-              if (tr.ok && currentSongRef.current?.id === target.id) {
+              if (tr.ok && lyricsRequestTokenRef.current === reqToken && currentSongRef.current?.id === target.id) {
                 setTranslatedLines(tr.lines);
               }
             })
             .catch(() => {})
-            .finally(() => setTranslating(false));
+            .finally(() => {
+              if (lyricsRequestTokenRef.current === reqToken) setTranslating(false);
+            });
         }
       } else {
         setRomanizedLines([]);
       }
     } finally {
-      setLyricsLoading(false);
+      if (lyricsRequestTokenRef.current === reqToken) setLyricsLoading(false);
     }
   }, []);
 
@@ -772,7 +779,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const loadAndPlaySong = useCallback(
     async (song: Song, autoStart = true, resumeSec = 0) => {
+      const reqToken = ++playRequestTokenRef.current;
       await flushPlayEvent();
+      if (playRequestTokenRef.current !== reqToken) return;
       setCurrentSong(song);
       setStreamError(null);
       setIsLoadingStream(true);
@@ -796,6 +805,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       try {
         const info = await window.auva.resolveStream(song.id, settingsRef.current.audioQuality);
+        if (playRequestTokenRef.current !== reqToken) return;
         if (info.error || !info.url) {
           setStreamError(info.error || 'Stream unavailable');
           setStreamInfo(null);
@@ -812,6 +822,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!audio) return;
         audioDsp.attach(audio);
         await audioDsp.resume();
+        if (playRequestTokenRef.current !== reqToken) return;
         audioDsp.setLoudnessDb(info.loudnessDb);
         audioDsp.applyEq(settingsRef.current.eq, info.loudnessDb);
 
@@ -826,6 +837,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             audio.addEventListener('loadedmetadata', onMeta, { once: true });
             setTimeout(resolve, 3500);
           });
+          if (playRequestTokenRef.current !== reqToken) return;
           audio.currentTime = Math.min(resumeSec, Math.max(0, (audio.duration || resumeSec) - 1));
         }
 
@@ -837,6 +849,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         if (autoStart) {
           await audio.play();
+          if (playRequestTokenRef.current !== reqToken) return;
           setIsPlaying(true);
           lastTickRef.current = Date.now();
           refreshLibrary();
@@ -844,10 +857,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setIsPlaying(false);
         }
       } catch (err) {
+        if (playRequestTokenRef.current !== reqToken) return;
         setStreamError(err instanceof Error ? err.message : 'Playback error');
         setIsPlaying(false);
       } finally {
-        setIsLoadingStream(false);
+        if (playRequestTokenRef.current === reqToken) {
+          setIsLoadingStream(false);
+        }
       }
     },
     [flushPlayEvent, refreshLibrary, refreshLyrics]
@@ -1164,8 +1180,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const removeFromQueue = useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, i) => i !== index));
-    setQueueIndex((cur) => (index < cur ? cur - 1 : cur));
+    setQueue((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      setQueueIndex((cur) => {
+        if (next.length === 0) return -1;
+        if (index < cur) return cur - 1;
+        if (cur >= next.length) return next.length - 1;
+        return cur;
+      });
+      return next;
+    });
   }, []);
 
   const clearQueue = useCallback(() => {
@@ -1203,10 +1227,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? `Diblokir dari radio otomatis: ${song.title}`
             : `Blocked from smart radio: ${song.title}`
         );
+        const prevQueue = queueRef.current;
+        const prevIdx = queueIndexRef.current;
         const wasCurrent = currentSongRef.current?.id === song.id;
-        setQueue((prev) => prev.filter((s) => s.id !== song.id));
+        const removedBefore = prevQueue.slice(0, Math.max(0, prevIdx)).filter((s) => s.id === song.id).length;
+        const nextQueue = prevQueue.filter((s) => s.id !== song.id);
+        setQueue(nextQueue);
         if (wasCurrent) {
-          await playNext();
+          if (nextQueue.length === 0) {
+            setQueueIndex(-1);
+            audioRef.current?.pause();
+            setIsPlaying(false);
+          } else {
+            const nextIdx = Math.min(Math.max(0, prevIdx - removedBefore), nextQueue.length - 1);
+            setQueueIndex(nextIdx);
+            await loadAndPlaySong(nextQueue[nextIdx]);
+          }
+        } else if (removedBefore > 0) {
+          setQueueIndex(Math.max(0, prevIdx - removedBefore));
         }
       } else {
         showToast(
@@ -1216,7 +1254,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [playNext, showToast]
+    [loadAndPlaySong, showToast]
   );
 
   const toggleLike = useCallback(
@@ -1674,7 +1712,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const check = () => {
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const todayKey = now.toISOString().slice(0, 10);
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       let mutated = false;
       const updated = routines.map((rule) => {
         if (!rule.enabled || rule.trigger !== 'time' || rule.timeHHMM !== hhmm || rule.lastRunDay === todayKey) {
@@ -1742,12 +1780,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             audio.addEventListener('loadedmetadata', onMeta, { once: true });
             setTimeout(resolve, 4000);
           });
+          if (currentSongRef.current?.id !== songId) return;
           if (resumeAt > 0.5) {
             audio.currentTime = Math.min(resumeAt, (audio.duration || resumeAt) - 0.5);
           }
           if (wasPlaying) {
             await audio.play().catch(() => {});
-            setIsPlaying(true);
+            if (currentSongRef.current?.id === songId) setIsPlaying(true);
           }
         }
       } catch {

@@ -9,6 +9,7 @@ import { ytSession } from './ytSession';
 export class OfflineDownloader {
   private downloadsDir: string;
   private activeDownloads = new Map<string, DownloadItem>();
+  private inFlight = new Map<string, Promise<DownloadItem>>();
   private onProgressCb: ((item: DownloadItem) => void) | null = null;
 
   constructor(userDataDir: string, private store: AuvaStore) {
@@ -66,6 +67,17 @@ export class OfflineDownloader {
   }
 
   async downloadSong(song: Song): Promise<DownloadItem> {
+    const running = this.inFlight.get(song.id);
+    if (running) return running;
+
+    const job = this.runDownload(song).finally(() => {
+      this.inFlight.delete(song.id);
+    });
+    this.inFlight.set(song.id, job);
+    return job;
+  }
+
+  private async runDownload(song: Song): Promise<DownloadItem> {
     this.store.upsertSong(song);
     const existing = this.getDownloadedFilePath(song.id);
     if (existing) {
@@ -89,6 +101,9 @@ export class OfflineDownloader {
     this.activeDownloads.set(song.id, item);
     this.store.saveDownloadRecord(item);
     this.onProgressCb?.({ ...item });
+
+    let ws: fs.WriteStream | null = null;
+    let tmpPath: string | null = null;
 
     try {
       // Fast primary path: direct full-length audio stream (0.4s resolve, ~2s full download)
@@ -119,13 +134,13 @@ export class OfflineDownloader {
       const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
       const safeId = song.id.replace(/[^a-zA-Z0-9_-]/g, '_');
       const outPath = path.join(this.downloadsDir, `${safeId}.${ext}`);
-      const tmpPath = `${outPath}.part`;
+      tmpPath = `${outPath}.part`;
 
       item.totalBytes = contentLength;
       item.mimeType = mimeType;
       this.onProgressCb?.({ ...item });
 
-      const ws = fs.createWriteStream(tmpPath);
+      ws = fs.createWriteStream(tmpPath);
       const CHUNK = 1024 * 1024;
       for (let pos = 0; pos < contentLength; pos += CHUNK) {
         const end = Math.min(pos + CHUNK - 1, contentLength - 1);
@@ -151,18 +166,26 @@ export class OfflineDownloader {
         });
         if (!res.ok) throw new Error(`HTTP ${res.status} saat mengunduh`);
         const buf = Buffer.from(await res.arrayBuffer());
-        ws.write(buf);
+        if (!ws.write(buf)) {
+          await new Promise<void>((resolve, reject) => {
+            ws!.once('drain', resolve);
+            ws!.once('error', reject);
+          });
+        }
         item.bytes += buf.byteLength;
         this.onProgressCb?.({ ...item });
       }
 
+      const streamToFinish = ws;
       await new Promise<void>((resolve, reject) => {
-        ws.on('finish', resolve);
-        ws.on('error', reject);
-        ws.end();
+        streamToFinish.on('finish', resolve);
+        streamToFinish.on('error', reject);
+        streamToFinish.end();
       });
+      ws = null;
 
       fs.renameSync(tmpPath, outPath);
+      tmpPath = null;
       item.state = 'done';
       item.filePath = outPath;
       item.doneAt = Date.now();
@@ -171,6 +194,14 @@ export class OfflineDownloader {
       this.onProgressCb?.({ ...item });
       return item;
     } catch (err) {
+      if (ws && !ws.destroyed) {
+        ws.destroy();
+      }
+      if (tmpPath && fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {}
+      }
       item.state = 'error';
       item.error = err instanceof Error ? err.message : 'Unduhan gagal';
       this.store.saveDownloadRecord(item);

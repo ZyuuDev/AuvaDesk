@@ -41,6 +41,7 @@ export class AudioDspEngine {
   private timeBuf = new Float32Array(256);
   private currentLoudnessDb: number | null = null;
   private currentEq: EqConfig | null = null;
+  private currentVolume = 0.85;
 
   attach(audioEl: HTMLAudioElement): void {
     if (this.attachedEl === audioEl && this.ctx) return;
@@ -108,7 +109,7 @@ export class AudioDspEngine {
     this.fadeGain = fadeGain;
 
     const masterGain = ctx.createGain();
-    masterGain.gain.value = 1;
+    masterGain.gain.value = this.currentVolume;
     this.masterGain = masterGain;
 
     // Chain: source -> preamp -> bass -> eqFilters[0..9] -> (dry + convolver/wet) -> limiter -> analyser -> fade -> master -> destination
@@ -144,6 +145,7 @@ export class AudioDspEngine {
 
   setVolume(vol01: number): void {
     const clamped = Math.max(0, Math.min(1, vol01));
+    this.currentVolume = clamped;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.015);
     }

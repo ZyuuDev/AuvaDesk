@@ -37,8 +37,19 @@ function parseIsoDurationSec(iso: string | undefined): number | null {
   return total > 0 ? total : null;
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function renderCallbackPage(success: boolean, title: string, detail: string): string {
   const accent = success ? '#34d399' : '#e25563';
+  const safeTitle = escapeHtml(title);
+  const safeDetail = escapeHtml(detail);
   return `<!DOCTYPE html>
 <html lang="id"><head><meta charset="utf-8"><title>AuvaDesk Login</title>
 <style>
@@ -53,8 +64,8 @@ function renderCallbackPage(success: boolean, title: string, detail: string): st
 </style></head><body>
   <div class="card">
     <div class="badge">${success ? 'AUVADESK TERHUBUNG' : 'LOGIN GAGAL'}</div>
-    <h1>${title}</h1>
-    <p>${detail}</p>
+    <h1>${safeTitle}</h1>
+    <p>${safeDetail}</p>
   </div>
 </body></html>`;
 }
@@ -62,6 +73,7 @@ function renderCallbackPage(success: boolean, title: string, detail: string): st
 export class GoogleChromeOAuth {
   private tokenPath: string;
   private activeServer: http.Server | null = null;
+  private activeCancel: (() => void) | null = null;
   private sessionCache: StoredOAuthSession | null = null;
 
   constructor(userDataDir: string, private configMgr: PublishConfigManager) {
@@ -142,6 +154,18 @@ export class GoogleChromeOAuth {
     }
   }
 
+  cancelPendingSignIn(): void {
+    this.activeCancel?.();
+    this.activeCancel = null;
+    if (this.activeServer) {
+      try {
+        this.activeServer.close();
+        this.activeServer.closeAllConnections?.();
+      } catch {}
+      this.activeServer = null;
+    }
+  }
+
   /**
    * RFC 8252 Native Desktop OAuth 2.0 + PKCE using the user's real default browser (Chrome).
    * Users click their existing signed-in Google account with 1 click (no re-typing passwords).
@@ -158,12 +182,7 @@ export class GoogleChromeOAuth {
       };
     }
 
-    if (this.activeServer) {
-      try {
-        this.activeServer.close();
-      } catch {}
-      this.activeServer = null;
-    }
+    this.cancelPendingSignIn();
 
     const codeVerifier = base64Url(crypto.randomBytes(48));
     const codeChallenge = base64Url(crypto.createHash('sha256').update(codeVerifier).digest());
@@ -175,8 +194,10 @@ export class GoogleChromeOAuth {
         if (settled) return;
         settled = true;
         clearTimeout(timeoutId);
+        if (this.activeCancel === cancel) this.activeCancel = null;
         try {
           server.close();
+          server.closeAllConnections?.();
         } catch {}
         if (this.activeServer === server) this.activeServer = null;
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -186,6 +207,10 @@ export class GoogleChromeOAuth {
         }
         resolve(result);
       };
+      const cancel = () => {
+        done({ ok: false, account: this.getAccountInfo(), error: 'Login dibatalkan.' });
+      };
+      this.activeCancel = cancel;
 
       const server = http.createServer(async (req, res) => {
         try {
@@ -347,7 +372,7 @@ export class GoogleChromeOAuth {
       return this.sessionCache.accessToken;
     }
     if (!this.sessionCache.refreshToken) {
-      return this.sessionCache.accessToken;
+      return this.sessionCache.expiresAt > Date.now() ? this.sessionCache.accessToken : null;
     }
     const cfg = this.configMgr.getConfig();
     if (!cfg.googleOAuthClientId) return null;
@@ -400,6 +425,9 @@ export class GoogleChromeOAuth {
       'https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&myRating=like&maxResults=50',
       { headers: authHeaders, signal: AbortSignal.timeout(12000) }
     );
+    if (likedRes.status === 401) {
+      throw new Error('Sesi OAuth Google ditolak (401). Silakan masuk ulang lewat Chrome.');
+    }
     if (likedRes.ok) {
       const likedJson = (await likedRes.json()) as {
         items?: Array<{
@@ -440,6 +468,12 @@ export class GoogleChromeOAuth {
       'https://www.googleapis.com/youtube/v3/playlists?part=snippet,contentDetails&mine=true&maxResults=20',
       { headers: authHeaders, signal: AbortSignal.timeout(12000) }
     );
+    if (plRes.status === 401) {
+      throw new Error('Sesi OAuth Google ditolak (401). Silakan masuk ulang lewat Chrome.');
+    }
+    if (!likedRes.ok && !plRes.ok) {
+      throw new Error(`YouTube Data API gagal (HTTP ${likedRes.status}/${plRes.status}).`);
+    }
     if (plRes.ok) {
       const plJson = (await plRes.json()) as {
         items?: Array<{ id?: string; snippet?: { title?: string } }>;

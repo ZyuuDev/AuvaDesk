@@ -63,21 +63,10 @@ if (process.platform === 'win32') {
   app.setAppUserModelId('dev.zyuu.auvadesk');
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-    }
-  });
-}
-
 let mainWindow: BrowserWindow | null = null;
 let islandWindow: BrowserWindow | null = null;
+let appReady = false;
+let isQuitting = false;
 let store: AuvaStore;
 let downloader: OfflineDownloader;
 let tanya: TanyaEngine;
@@ -88,6 +77,28 @@ let coverCacheDir = '';
 let mediaServer: http.Server | null = null;
 let mediaBaseUrl = '';
 const mediaToken = crypto.randomBytes(12).toString('hex');
+
+function sendToMain(channel: string, ...args: unknown[]): void {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send(channel, ...args);
+  }
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (isQuitting) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    } else if (appReady) {
+      createWindow();
+    }
+  });
+}
 
 function getResourcesDir(): string {
   const packagedPath = path.join(process.resourcesPath, 'resources');
@@ -137,20 +148,65 @@ function serveLocalFile(filePath: string, req: http.IncomingMessage, res: http.S
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Content-Type', mime);
 
+  if (total === 0) {
+    res.statusCode = 200;
+    res.setHeader('Content-Length', '0');
+    res.end();
+    return;
+  }
+
+  const pipeStream = (opts?: { start: number; end: number }) => {
+    const stream = opts ? fs.createReadStream(filePath, opts) : fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.writeHead(500);
+      if (!res.writableEnded) res.end();
+    });
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
+    stream.pipe(res);
+  };
+
   if (range) {
     const m = range.match(/bytes=(\d*)-(\d*)/);
-    const start = m && m[1] ? parseInt(m[1], 10) : 0;
-    const end = m && m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+    if (!m || (!m[1] && !m[2])) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
+    let start: number;
+    let end: number;
+    if (!m[1] && m[2]) {
+      const suffix = parseInt(m[2], 10);
+      start = Math.max(0, total - suffix);
+      end = total - 1;
+    } else {
+      start = parseInt(m[1], 10);
+      end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+      res.end();
+      return;
+    }
     res.statusCode = 206;
     res.setHeader('Content-Length', String(end - start + 1));
     res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    pipeStream({ start, end });
     return;
   }
 
   res.statusCode = 200;
   res.setHeader('Content-Length', String(total));
-  fs.createReadStream(filePath).pipe(res);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  pipeStream();
 }
 
 async function startMediaProxyServer(): Promise<string> {
@@ -844,7 +900,7 @@ function registerIpc(): void {
   ipcMain.handle('auth:signInChrome', async () => {
     const res = await chromeOAuth.signInViaBrowser(mainWindow);
     if (res.ok) {
-      mainWindow?.webContents.send('auth:changed', res.account);
+      sendToMain('auth:changed', res.account);
     }
     return res;
   });
@@ -858,7 +914,7 @@ function registerIpc(): void {
       authMode: info.signedIn ? 'yt_session' : null,
       oauthConfigured: publishConfigMgr.isOAuthConfigured(),
     };
-    mainWindow?.webContents.send('auth:changed', combined);
+    sendToMain('auth:changed', combined);
     return combined;
   });
 
@@ -874,7 +930,7 @@ function registerIpc(): void {
       authMode: null,
       oauthConfigured: publishConfigMgr.isOAuthConfigured(),
     };
-    mainWindow?.webContents.send('auth:changed', out);
+    sendToMain('auth:changed', out);
     return out;
   });
 
@@ -935,8 +991,8 @@ function registerIpc(): void {
   ipcMain.handle('publish:saveConfig', async (_e, patch: Partial<PublishConfig>) => {
     const next = publishConfigMgr.saveLocalOverride(patch);
     const acct = await getCombinedAccount();
-    mainWindow?.webContents.send('auth:changed', acct);
-    mainWindow?.webContents.send('updater:state', appUpdater.getState());
+    sendToMain('auth:changed', acct);
+    sendToMain('updater:state', appUpdater.getState());
     return next;
   });
 
@@ -1014,11 +1070,14 @@ function registerIpc(): void {
     if (cmd === 'focus') {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
         mainWindow.focus();
+      } else if (appReady && !isQuitting) {
+        createWindow();
       }
       return;
     }
-    mainWindow?.webContents.send('island:command', cmd);
+    sendToMain('island:command', cmd);
   });
 
   // ---- Creative Export (PNG / WebM / MP4 via ffmpeg if installed) ----
@@ -1051,12 +1110,21 @@ function registerIpc(): void {
                 (err) => (err ? reject(err) : resolve())
               );
             });
-            fs.unlinkSync(tmpWebm);
+            try {
+              fs.unlinkSync(tmpWebm);
+            } catch {}
             return { ok: true, path: res.filePath };
           } catch {
-            // Fallback to .webm next to target path if ffmpeg unavailable
+            // Fallback to .webm next to target path if ffmpeg unavailable (cross-drive safe)
             const fallbackPath = res.filePath.replace(/\.mp4$/i, '.webm');
-            fs.renameSync(tmpWebm, fallbackPath);
+            try {
+              fs.renameSync(tmpWebm, fallbackPath);
+            } catch {
+              fs.copyFileSync(tmpWebm, fallbackPath);
+              try {
+                fs.unlinkSync(tmpWebm);
+              } catch {}
+            }
             return { ok: true, path: fallbackPath };
           }
         }
@@ -1149,8 +1217,15 @@ function createDesktopIslandWindow(): void {
 }
 
 function createWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+
   const iconPath = resolveAppIconPath();
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1320,
     height: 840,
     minWidth: 940,
@@ -1167,96 +1242,142 @@ function createWindow(): void {
       webSecurity: true,
     },
   });
+  mainWindow = win;
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow?.show();
+  let shown = false;
+  const revealWindow = () => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    win.show();
+    win.focus();
+  };
+
+  win.once('ready-to-show', revealWindow);
+  const showFallbackTimer = setTimeout(revealWindow, 4000);
+
+  win.on('maximize', () => sendToMain('window:maximized', true));
+  win.on('unmaximize', () => sendToMain('window:maximized', false));
+
+  win.on('closed', () => {
+    clearTimeout(showFallbackTimer);
+    if (mainWindow === win) mainWindow = null;
+    if (islandWindow && !islandWindow.isDestroyed()) {
+      islandWindow.destroy();
+      islandWindow = null;
+    }
+    // Tear down hidden YouTube resolver/login windows so the app never lingers as a background zombie
+    ytSession.destroy();
+    if (process.platform !== 'darwin' && !isQuitting) {
+      app.quit();
+    }
   });
-
-  mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized', true));
-  mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized', false));
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
-    mainWindow.loadURL(devUrl);
+    win.loadURL(devUrl);
   } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
   }
 }
 
 if (gotSingleInstanceLock) {
-app.whenReady().then(async () => {
-  const userData = app.getPath('userData');
-  const resourcesDir = getResourcesDir();
-  coverCacheDir = path.join(userData, 'covers');
-  store = new AuvaStore(userData);
-  await store.init();
+  app
+    .whenReady()
+    .then(async () => {
+      const userData = app.getPath('userData');
+      const resourcesDir = getResourcesDir();
+      coverCacheDir = path.join(userData, 'covers');
+      store = new AuvaStore(userData);
+      await store.init();
 
-  publishConfigMgr = new PublishConfigManager(userData, resourcesDir);
-  chromeOAuth = new GoogleChromeOAuth(userData, publishConfigMgr);
-  appUpdater = new AppAutoUpdater(publishConfigMgr);
-  const initialSettings = store.getSettings();
-  appUpdater.init(initialSettings.autoCheckUpdates !== false);
-  appUpdater.onStateChanged((st) => {
-    mainWindow?.webContents.send('updater:state', st);
-  });
-
-  downloader = new OfflineDownloader(userData, store);
-  downloader.onProgress((item) => {
-    mainWindow?.webContents.send('downloads:progress', item);
-  });
-
-  liveRoom.onStateChanged((st) => {
-    mainWindow?.webContents.send('live:changed', st);
-  });
-
-  tanya = new TanyaEngine(resourcesDir);
-  tanya.init();
-
-  configureInnerTubeSession({
-    getAuthHeaders: () => ytSession.getAuthHeaders(),
-    resolveFullTrackStream: (videoId, preferredItag, expectedClen) =>
-      ytSession.resolveFullTrackStream(videoId, preferredItag, expectedClen),
-    getCachedFullStream: (videoId) => ytSession.getCachedFullStream(videoId),
-    onStreamLayoutUpgraded: (videoId) => {
-      mainWindow?.webContents.send('music:streamUpgraded', videoId);
-    },
-  });
-
-  ytSession.onAccountChanged((info) => {
-    if (!chromeOAuth.isSignedIn()) {
-      mainWindow?.webContents.send('auth:changed', {
-        ...info,
-        authMode: info.signedIn ? 'yt_session' : null,
-        oauthConfigured: publishConfigMgr.isOAuthConfigured(),
+      publishConfigMgr = new PublishConfigManager(userData, resourcesDir);
+      chromeOAuth = new GoogleChromeOAuth(userData, publishConfigMgr);
+      appUpdater = new AppAutoUpdater(publishConfigMgr);
+      const initialSettings = store.getSettings();
+      appUpdater.init(initialSettings.autoCheckUpdates !== false);
+      appUpdater.onStateChanged((st) => {
+        sendToMain('updater:state', st);
       });
+
+      downloader = new OfflineDownloader(userData, store);
+      downloader.onProgress((item) => {
+        sendToMain('downloads:progress', item);
+      });
+
+      liveRoom.onStateChanged((st) => {
+        sendToMain('live:changed', st);
+      });
+
+      tanya = new TanyaEngine(resourcesDir);
+      tanya.init();
+
+      configureInnerTubeSession({
+        getAuthHeaders: () => ytSession.getAuthHeaders(),
+        resolveFullTrackStream: (videoId, preferredItag, expectedClen) =>
+          ytSession.resolveFullTrackStream(videoId, preferredItag, expectedClen),
+        getCachedFullStream: (videoId) => ytSession.getCachedFullStream(videoId),
+        onStreamLayoutUpgraded: (videoId) => {
+          sendToMain('music:streamUpgraded', videoId);
+        },
+      });
+
+      ytSession.onAccountChanged((info) => {
+        if (!chromeOAuth.isSignedIn()) {
+          sendToMain('auth:changed', {
+            ...info,
+            authMode: info.signedIn ? 'yt_session' : null,
+            oauthConfigured: publishConfigMgr.isOAuthConfigured(),
+          });
+        }
+      });
+
+      await startMediaProxyServer();
+      store.setMediaBaseUrl(mediaBaseUrl);
+      registerIpc();
+      appReady = true;
+      createWindow();
+
+      // Check for delta updates silently in background on packaged release builds
+      if (app.isPackaged && initialSettings.autoCheckUpdates !== false) {
+        const updateCheckTimer = setTimeout(() => {
+          if (!isQuitting) appUpdater.checkForUpdates().catch(() => {});
+        }, 4500);
+        updateCheckTimer.unref?.();
+      }
+
+      app.on('activate', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+      });
+    })
+    .catch((err) => {
+      console.error('[AuvaDesk] Fatal startup error:', err);
+      dialog.showErrorBox(
+        'AuvaDesk gagal dibuka',
+        `Terjadi kesalahan saat memulai AuvaDesk:\n${err instanceof Error ? err.message : String(err)}`
+      );
+      app.quit();
+    });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    store?.persistNow();
+    if (mediaServer) {
+      try {
+        mediaServer.close();
+        mediaServer.closeAllConnections?.();
+      } catch {}
+      mediaServer = null;
+    }
+    chromeOAuth?.cancelPendingSignIn();
+    ytSession.destroy();
+    liveRoom.leaveRoom().catch(() => {});
+    if (islandWindow && !islandWindow.isDestroyed()) {
+      islandWindow.destroy();
+      islandWindow = null;
     }
   });
 
-  await startMediaProxyServer();
-  registerIpc();
-  createWindow();
-
-  // Check for delta updates silently in background on packaged release builds
-  if (app.isPackaged && initialSettings.autoCheckUpdates !== false) {
-    setTimeout(() => {
-      appUpdater.checkForUpdates().catch(() => {});
-    }, 4500);
-  }
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
   });
-});
 }
-
-app.on('before-quit', () => {
-  store?.persistNow();
-  mediaServer?.close();
-  ytSession.destroy();
-  liveRoom.leaveRoom().catch(() => {});
-  if (islandWindow && !islandWindow.isDestroyed()) islandWindow.destroy();
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});

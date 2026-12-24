@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, net, session } from 'electron';
 import type { YtAccountInfo } from '../shared/types';
 
 export const YTM_PARTITION = 'persist:ytmusic';
@@ -29,6 +29,7 @@ export class YtMusicSession {
   private validClensByVideo = new Map<string, Set<number>>();
   private fullCache = new Map<string, CapturedFullStream>();
   private inFlight = new Map<string, Promise<CapturedFullStream | null>>();
+  private activeCaptureCancel: (() => void) | null = null;
   private onAccountChangedCb: ((info: YtAccountInfo) => void) | null = null;
 
   getSession() {
@@ -78,7 +79,7 @@ export class YtMusicSession {
         return { signedIn: false, name: null, handle: null, photoUrl: null };
       }
 
-      const res = await fetch('https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false', {
+      const res = await net.fetch('https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -409,6 +410,7 @@ export class YtMusicSession {
         settled = true;
         clearTimeout(timeoutId);
         if (kickTimer) clearInterval(kickTimer);
+        if (this.activeCaptureCancel === cancelCapture) this.activeCaptureCancel = null;
         ses.webRequest.onBeforeSendHeaders(null);
 
         // Immediately pause the hidden player's <video> element so it stops pulling bytes
@@ -422,6 +424,11 @@ export class YtMusicSession {
         }
         resolve(result);
       };
+
+      const cancelCapture = () => {
+        finish(null);
+      };
+      this.activeCaptureCancel = cancelCapture;
 
       const timeoutId = setTimeout(() => {
         finish(fallbackCandidate);
@@ -517,8 +524,23 @@ export class YtMusicSession {
   }
 
   destroy(): void {
-    if (this.loginWin && !this.loginWin.isDestroyed()) this.loginWin.destroy();
-    if (this.resolverWin && !this.resolverWin.isDestroyed()) this.resolverWin.destroy();
+    this.activeCaptureCancel?.();
+    this.activeCaptureCancel = null;
+    this.warming = false;
+    this.warmed = false;
+    if (this.loginWin && !this.loginWin.isDestroyed()) {
+      this.loginWin.destroy();
+    }
+    this.loginWin = null;
+    if (this.resolverWin && !this.resolverWin.isDestroyed()) {
+      try {
+        if (this.resolverWin.webContents.debugger.isAttached()) {
+          this.resolverWin.webContents.debugger.detach();
+        }
+      } catch {}
+      this.resolverWin.destroy();
+    }
+    this.resolverWin = null;
   }
 }
 

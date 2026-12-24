@@ -231,7 +231,7 @@ function parseResponsiveItem(renderer: Record<string, unknown>): { song?: Song; 
       artistNames,
       artistIds: '',
       albumId: null,
-      albumTitle: null,
+      albumTitle,
       durationSec,
       thumbnailUrl: thumb,
       explicit,

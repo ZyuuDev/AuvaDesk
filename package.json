@@ -1,6 +1,6 @@
 {
   "name": "auvadesk",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "AuvaDesk - Desktop music streaming, local library, DSP audio studio, and creative music companion",
   "author": "Arrasyd Nanda Fairuz <zyuudev@gmail.com>",
   "license": "MIT",
@@ -68,7 +68,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
