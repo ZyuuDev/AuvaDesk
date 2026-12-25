@@ -40,6 +40,7 @@ import {
   fetchSearchSuggestions,
   fetchUserYtLikedAndPlaylists,
   getCachedStreamTarget,
+  invalidateStreamCacheKey,
   resolveAudioStream,
   searchYtMusic,
 } from './innertube';
@@ -281,34 +282,11 @@ async function startMediaProxyServer(): Promise<string> {
           }
 
           const CHUNK_SIZE = 512 * 1024;
-          const IOS_HARD_LIMIT = 1048576; // YouTube IOS client enforces 1 MiB byte cap without PO-token
-
-          // If this entry uses a 1 MiB-capped fallback client and request starts at/past 1 MiB,
-          // ensure full pot+n stream is ready before sending headers
-          if (!entry.isFullLength && start >= IOS_HARD_LIMIT && !entry.fullStream) {
-            if (entry.upgradePromise) {
-              await entry.upgradePromise;
-            }
-            if (!entry.fullStream) {
-              const retryFull = await ytSession.resolveFullTrackStream(entry.videoId, entry.itag, totalLen);
-              if (retryFull) entry.fullStream = retryFull;
-            }
-            if (!entry.fullStream) {
-              res.writeHead(502);
-              res.end('Full-track audio stream unavailable');
-              return;
-            }
-          }
-          if (!entry.isFullLength && start >= IOS_HARD_LIMIT && entry.fullStream && entry.fullStream.contentLength !== totalLen) {
-            res.writeHead(409);
-            res.end('Stream layout upgraded; reload at current position');
-            return;
-          }
 
           const outHeaders: Record<string, string> = {
             'Access-Control-Allow-Origin': '*',
             'Accept-Ranges': 'bytes',
-            'Content-Type': entry.info.mimeType || 'audio/webm',
+            'Content-Type': entry.info.mimeType || 'audio/mp4',
             'Content-Length': String(reqEnd - start + 1),
           };
           if (isRangeReq) {
@@ -321,9 +299,7 @@ async function startMediaProxyServer(): Promise<string> {
             return;
           }
 
-          // Stitch closed 512 KB chunks seamlessly into one continuous HTTP response.
-          // Chunks below 900 KB start instantly from IOS; once fullStream (pot+n) is ready or pos >= 900 KB,
-          // seamlessly hot-swap to the full-length authenticated Chromium URL so audio NEVER stops at 0:57!
+          // Stitch closed 512 KB chunks seamlessly into one continuous HTTP response via pure HTTP net.fetch
           const ac = new AbortController();
           let closed = false;
           res.on('close', () => {
@@ -350,85 +326,35 @@ async function startMediaProxyServer(): Promise<string> {
             return null;
           };
 
-          const fetchChunkFromFull = async (pos: number, chunkEnd: number) => {
-            const full = entry.fullStream;
-            if (!full || full.contentLength !== totalLen) return null;
-            const cappedEnd = Math.min(chunkEnd, full.contentLength - 1);
-            if (pos > cappedEnd) return null;
-            const u = new URL(full.baseUrl);
-            u.searchParams.set('range', `${pos}-${cappedEnd}`);
-            const hdrs: Record<string, string> = {
-              'User-Agent': full.userAgent,
-              Origin: full.origin,
-              Referer: full.referer,
+          let activeEntry = entry;
+          let refreshedOnce = false;
+
+          for (let pos = start; pos <= reqEnd && !closed; ) {
+            const chunkEnd = Math.min(pos + CHUNK_SIZE - 1, reqEnd);
+            let upstream = await fetchUpstreamChunk(activeEntry.directUrl, {
+              'User-Agent': activeEntry.userAgent,
               Accept: '*/*',
-            };
-            let resp = await fetchUpstreamChunk(u.toString(), hdrs);
-            // If CDN rejected with 403 past 1 MiB, refresh full stream once and retry
-            if (resp && resp.status === 403 && pos >= IOS_HARD_LIMIT) {
-              resp.body?.cancel().catch(() => {});
-              ytSession.invalidateCachedStream(entry.videoId);
-              const refreshed = await ytSession.resolveFullTrackStream(entry.videoId, entry.itag);
-              if (refreshed && refreshed.contentLength === totalLen) {
-                entry.fullStream = refreshed;
-                const u2 = new URL(refreshed.baseUrl);
-                u2.searchParams.set('range', `${pos}-${cappedEnd}`);
-                resp = await fetchUpstreamChunk(u2.toString(), {
-                  'User-Agent': refreshed.userAgent,
-                  Origin: refreshed.origin,
-                  Referer: refreshed.referer,
+              Range: `bytes=${pos}-${chunkEnd}`,
+            });
+
+            // If signed URL expired mid-playback (403), refresh once via pure HTTP InnerTube API
+            if (upstream && upstream.status === 403 && !refreshedOnce && !closed) {
+              refreshedOnce = true;
+              upstream.body?.cancel().catch(() => {});
+              invalidateStreamCacheKey(key);
+              const refreshedInfo = await resolveAudioStream(activeEntry.videoId, activeEntry.quality, mediaBaseUrl);
+              const refreshedEntry = getCachedStreamTarget(key);
+              if (!refreshedInfo.error && refreshedEntry && refreshedEntry.contentLength === totalLen) {
+                activeEntry = refreshedEntry;
+                upstream = await fetchUpstreamChunk(activeEntry.directUrl, {
+                  'User-Agent': activeEntry.userAgent,
                   Accept: '*/*',
+                  Range: `bytes=${pos}-${chunkEnd}`,
                 });
               }
             }
-            return resp;
-          };
-
-          for (let pos = start; pos <= reqEnd && !closed; ) {
-            const rawEnd = Math.min(pos + CHUNK_SIZE - 1, reqEnd);
-            let chunkEnd = rawEnd;
-            let upstream: globalThis.Response | null = null;
-
-            if (entry.isFullLength && !entry.fullStream) {
-              // Full-length direct client: stream every 512 KB chunk cleanly to EOF via Chromium net.fetch (HTTP/2 + QUIC)
-              upstream = await fetchUpstreamChunk(entry.directUrl, {
-                'User-Agent': entry.userAgent,
-                Accept: '*/*',
-                Range: `bytes=${pos}-${chunkEnd}`,
-              });
-            } else if (entry.fullStream && entry.fullStream.contentLength === totalLen) {
-              // Full-length Chromium PO-token stream with matching byte layout
-              upstream = await fetchChunkFromFull(pos, chunkEnd);
-            } else if (pos < IOS_HARD_LIMIT) {
-              // Fast-start any bytes strictly below 1 MiB immediately from fallback IOS while background upgrade finishes
-              chunkEnd = Math.min(rawEnd, IOS_HARD_LIMIT - 1);
-              upstream = await fetchUpstreamChunk(entry.directUrl, {
-                'User-Agent': entry.userAgent,
-                Accept: '*/*',
-                Range: `bytes=${pos}-${chunkEnd}`,
-              });
-              if ((!upstream || !upstream.ok) && entry.upgradePromise) {
-                upstream?.body?.cancel().catch(() => {});
-                await entry.upgradePromise;
-                upstream = await fetchChunkFromFull(pos, chunkEnd);
-              }
-            } else {
-              // Past 1 MiB (~57s) on capped fallback client: use upgraded full pot+n stream
-              if (!entry.fullStream && entry.upgradePromise) {
-                await entry.upgradePromise;
-              }
-              if (!entry.fullStream) {
-                const retryFull = await ytSession.resolveFullTrackStream(entry.videoId, entry.itag, totalLen);
-                if (retryFull) entry.fullStream = retryFull;
-              }
-              upstream = await fetchChunkFromFull(pos, chunkEnd);
-            }
 
             if (!upstream || !upstream.ok || !upstream.body) {
-              // Destroy socket if stream layout mismatched mid-response so <audio> immediately triggers seamless recovery
-              if (entry.fullStream && entry.fullStream.contentLength !== totalLen) {
-                res.destroy();
-              }
               break;
             }
             const reader = upstream.body.getReader();
@@ -1006,7 +932,8 @@ function registerIpc(): void {
   ipcMain.handle('music:prefetch', (_e, songId: string) => {
     if (!songId || songId.startsWith('local_')) return;
     if (downloader.getDownloadedFilePath(songId)) return;
-    ytSession.resolveFullTrackStream(songId, 251).catch(() => {});
+    const quality = store.getSettings().audioQuality;
+    resolveAudioStream(songId, quality, mediaBaseUrl).catch(() => {});
   });
 
   // ---- Offline Downloads ----
@@ -1313,12 +1240,6 @@ if (gotSingleInstanceLock) {
 
       configureInnerTubeSession({
         getAuthHeaders: () => ytSession.getAuthHeaders(),
-        resolveFullTrackStream: (videoId, preferredItag, expectedClen) =>
-          ytSession.resolveFullTrackStream(videoId, preferredItag, expectedClen),
-        getCachedFullStream: (videoId) => ytSession.getCachedFullStream(videoId),
-        onStreamLayoutUpgraded: (videoId) => {
-          sendToMain('music:streamUpgraded', videoId);
-        },
       });
 
       ytSession.onAccountChanged((info) => {

@@ -4,7 +4,6 @@ import { net } from 'electron';
 import type { DownloadItem, Song } from '../shared/types';
 import type { AuvaStore } from './db';
 import { resolveDirectDownloadStream } from './innertube';
-import { ytSession } from './ytSession';
 
 export class OfflineDownloader {
   private downloadsDir: string;
@@ -106,30 +105,12 @@ export class OfflineDownloader {
     let tmpPath: string | null = null;
 
     try {
-      // Fast primary path: direct full-length audio stream (0.4s resolve, ~2s full download)
+      // Pure-HTTP direct full-length audio stream (0.3s resolve, zero hidden browser window)
       const direct = await resolveDirectDownloadStream(song.id);
-      let streamUrl: string;
-      let contentLength: number;
-      let mimeType: string;
-      let userAgent: string;
-      let useQueryRange = false;
-
-      if (direct) {
-        streamUrl = direct.url;
-        contentLength = direct.contentLength;
-        mimeType = direct.mimeType;
-        userAgent = direct.userAgent;
-      } else {
-        const full = await ytSession.resolveFullTrackStream(song.id, 251);
-        if (!full || !full.baseUrl || full.contentLength <= 0) {
-          throw new Error('Gagal mendapatkan sumber audio penuh untuk unduhan.');
-        }
-        streamUrl = full.baseUrl;
-        contentLength = full.contentLength;
-        mimeType = full.mimeType;
-        userAgent = full.userAgent;
-        useQueryRange = true;
+      if (!direct || !direct.url || direct.contentLength <= 0) {
+        throw new Error('Gagal mendapatkan sumber audio penuh untuk unduhan.');
       }
+      const { url: streamUrl, contentLength, mimeType, userAgent } = direct;
 
       const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
       const safeId = song.id.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -144,22 +125,13 @@ export class OfflineDownloader {
       const CHUNK = 1024 * 1024;
       for (let pos = 0; pos < contentLength; pos += CHUNK) {
         const end = Math.min(pos + CHUNK - 1, contentLength - 1);
-        let reqUrl = streamUrl;
         const hdrs: Record<string, string> = {
           'User-Agent': userAgent,
           Accept: '*/*',
+          Range: `bytes=${pos}-${end}`,
         };
-        if (useQueryRange) {
-          const u = new URL(streamUrl);
-          u.searchParams.set('range', `${pos}-${end}`);
-          reqUrl = u.toString();
-          hdrs.Origin = 'https://music.youtube.com';
-          hdrs.Referer = 'https://music.youtube.com/';
-        } else {
-          hdrs.Range = `bytes=${pos}-${end}`;
-        }
 
-        const res = await net.fetch(reqUrl, {
+        const res = await net.fetch(streamUrl, {
           headers: hdrs,
           redirect: 'follow',
           signal: AbortSignal.timeout(15000),

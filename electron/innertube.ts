@@ -1,5 +1,4 @@
 import type { AudioQualityTier, HomeFeed, HomeSection, MoodMixPreset, NewReleaseItem, SearchResult, ShelfItem, Song, StreamInfo } from '../shared/types';
-import type { CapturedFullStream } from './ytSession';
 
 const YTM_BASE = 'https://music.youtube.com/youtubei/v1';
 const YT_BASE = 'https://www.youtube.com/youtubei/v1';
@@ -8,43 +7,31 @@ const WEB_REMIX_UA =
 
 export interface StreamCacheEntry {
   videoId: string;
+  quality: AudioQualityTier;
   itag: number;
   info: StreamInfo;
   directUrl: string;
   userAgent: string;
   contentLength: number | null;
   isFullLength: boolean;
-  fullStream: CapturedFullStream | null;
-  upgradePromise: Promise<CapturedFullStream | null> | null;
 }
 
 const streamCache = new Map<string, StreamCacheEntry>();
 let cachedVisitorData = '';
 let authHeaderProvider: (() => Promise<Record<string, string>>) | null = null;
-let fullStreamResolver:
-  | ((videoId: string, preferredItag?: number, expectedClen?: number | null) => Promise<CapturedFullStream | null>)
-  | null = null;
-let cachedFullStreamGetter: ((videoId: string) => CapturedFullStream | null) | null = null;
-let streamUpgradedNotifier: ((videoId: string) => void) | null = null;
 
 export function configureInnerTubeSession(opts: {
   getAuthHeaders: () => Promise<Record<string, string>>;
-  resolveFullTrackStream: (
-    videoId: string,
-    preferredItag?: number,
-    expectedClen?: number | null
-  ) => Promise<CapturedFullStream | null>;
-  getCachedFullStream: (videoId: string) => CapturedFullStream | null;
-  onStreamLayoutUpgraded?: (videoId: string) => void;
 }): void {
   authHeaderProvider = opts.getAuthHeaders;
-  fullStreamResolver = opts.resolveFullTrackStream;
-  cachedFullStreamGetter = opts.getCachedFullStream;
-  streamUpgradedNotifier = opts.onStreamLayoutUpgraded ?? null;
 }
 
 export function clearStreamCache(): void {
   streamCache.clear();
+}
+
+export function invalidateStreamCacheKey(cacheKey: string): void {
+  streamCache.delete(cacheKey);
 }
 
 async function ensureVisitorData(): Promise<string> {
@@ -1090,49 +1077,7 @@ export async function resolveAudioStream(
   const cacheKey = `${videoId}__${quality}`;
   const cached = streamCache.get(cacheKey);
   if (cached && cached.info.expiresAt > Date.now() + 60_000) {
-    // If background upgrade completed with a different itag/contentLength, promote fullStream so reloads stay byte-consistent
-    if (cached.fullStream && cached.contentLength !== cached.fullStream.contentLength) {
-      cached.itag = cached.fullStream.itag;
-      cached.directUrl = cached.fullStream.baseUrl;
-      cached.userAgent = cached.fullStream.userAgent;
-      cached.contentLength = cached.fullStream.contentLength;
-      cached.info = {
-        ...cached.info,
-        mimeType: cached.fullStream.mimeType,
-        codec: cached.fullStream.mimeType.includes('webm') ? 'opus' : 'mp4a',
-      };
-    }
     return { ...cached.info, url: `${mediaBaseUrl}/stream/${encodeURIComponent(cacheKey)}?v=${Date.now()}` };
-  }
-
-  // Fast path: if full Chromium pot+n stream is already cached for this track, use it directly!
-  const existingFull = cachedFullStreamGetter ? cachedFullStreamGetter(videoId) : null;
-  if (existingFull) {
-    const codec = existingFull.mimeType.includes('webm') ? 'opus' : 'mp4a';
-    const info: StreamInfo = {
-      songId: videoId,
-      url: `${mediaBaseUrl}/stream/${encodeURIComponent(cacheKey)}`,
-      mimeType: existingFull.mimeType,
-      codec,
-      bitrateBps: existingFull.itag === 251 ? 152000 : 128000,
-      sampleRateHz: 48000,
-      loudnessDb: null,
-      durationSec: null,
-      source: 'innertube',
-      expiresAt: existingFull.capturedAt + 3 * 60 * 60 * 1000,
-    };
-    streamCache.set(cacheKey, {
-      videoId,
-      itag: existingFull.itag,
-      info,
-      directUrl: existingFull.baseUrl,
-      userAgent: existingFull.userAgent,
-      contentLength: existingFull.contentLength,
-      isFullLength: true,
-      fullStream: existingFull,
-      upgradePromise: null,
-    });
-    return info;
   }
 
   let lastError = 'No playable audio stream returned';
@@ -1212,65 +1157,19 @@ export async function resolveAudioStream(
 
       const entry: StreamCacheEntry = {
         videoId,
+        quality,
         itag: chosen.itag,
         info,
         directUrl: chosen.url,
         userAgent: profile.userAgent,
         contentLength: chosen.contentLength ? parseInt(chosen.contentLength, 10) : null,
         isFullLength: profile.isFullLength,
-        fullStream: null,
-        upgradePromise: null,
       };
-
-      // Only spawn background Chromium PO-token upgrade if the chosen client has a 1 MiB byte cap
-      if (!profile.isFullLength && fullStreamResolver) {
-        entry.upgradePromise = fullStreamResolver(videoId, chosen.itag, entry.contentLength).then((full) => {
-          if (full) {
-            entry.fullStream = full;
-            if (entry.contentLength && full.contentLength !== entry.contentLength) {
-              streamUpgradedNotifier?.(videoId);
-            }
-          }
-          return full;
-        });
-      }
 
       streamCache.set(cacheKey, entry);
       return info;
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
-    }
-  }
-
-  // Ultimate fallback: if all direct clients failed (e.g. age-restricted/members/auth-only track), resolve via logged-in Chromium directly
-  if (fullStreamResolver) {
-    const full = await fullStreamResolver(videoId, 251);
-    if (full) {
-      const codec = full.mimeType.includes('webm') ? 'opus' : 'mp4a';
-      const info: StreamInfo = {
-        songId: videoId,
-        url: `${mediaBaseUrl}/stream/${encodeURIComponent(cacheKey)}`,
-        mimeType: full.mimeType,
-        codec,
-        bitrateBps: full.itag === 251 ? 152000 : 128000,
-        sampleRateHz: 48000,
-        loudnessDb: null,
-        durationSec: null,
-        source: 'innertube',
-        expiresAt: full.capturedAt + 3 * 60 * 60 * 1000,
-      };
-      streamCache.set(cacheKey, {
-        videoId,
-        itag: full.itag,
-        info,
-        directUrl: full.baseUrl,
-        userAgent: full.userAgent,
-        contentLength: full.contentLength,
-        isFullLength: true,
-        fullStream: full,
-        upgradePromise: null,
-      });
-      return info;
     }
   }
 
@@ -1294,53 +1193,55 @@ export function getCachedStreamTarget(cacheKey: string): StreamCacheEntry | unde
 }
 
 /**
- * Resolves a direct full-length audio URL for fast offline downloads.
+ * Resolves a direct full-length audio URL for fast offline downloads via pure HTTP InnerTube API.
  */
 export async function resolveDirectDownloadStream(
   videoId: string
 ): Promise<{ url: string; userAgent: string; mimeType: string; contentLength: number } | null> {
-  const profile = PLAYER_CLIENTS[0]; // IOS_PRODUCER
   const visitorData = await ensureVisitorData();
-  try {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'User-Agent': profile.userAgent,
-      'X-YouTube-Client-Name': profile.clientHeaderName,
-      'X-YouTube-Client-Version': profile.clientHeaderVersion,
-    };
-    if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
-    const res = await fetch(`${YT_BASE}/player?prettyPrint=false`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        videoId,
-        context: {
-          client: {
-            ...profile.bodyClient,
-            ...(visitorData ? { visitorData } : {}),
+  for (const profile of PLAYER_CLIENTS) {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'User-Agent': profile.userAgent,
+        'X-YouTube-Client-Name': profile.clientHeaderName,
+        'X-YouTube-Client-Version': profile.clientHeaderVersion,
+      };
+      if (visitorData) headers['X-Goog-Visitor-Id'] = visitorData;
+      const res = await fetch(`${YT_BASE}/player?prettyPrint=false`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          videoId,
+          context: {
+            client: {
+              ...profile.bodyClient,
+              ...(visitorData ? { visitorData } : {}),
+            },
           },
-        },
-        contentCheckOk: true,
-        racyCheckOk: true,
-      }),
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      streamingData?: { adaptiveFormats?: AdaptiveFormat[]; formats?: AdaptiveFormat[] };
-    };
-    const formats = [...(json.streamingData?.adaptiveFormats ?? []), ...(json.streamingData?.formats ?? [])];
-    const chosen = pickAudioFormat(formats, 'hifi');
-    if (!chosen?.url) return null;
-    const clen = chosen.contentLength ? parseInt(chosen.contentLength, 10) : 0;
-    if (clen <= 0) return null;
-    return {
-      url: chosen.url,
-      userAgent: profile.userAgent,
-      mimeType: chosen.mimeType.split(';')[0] || 'audio/mp4',
-      contentLength: clen,
-    };
-  } catch {
-    return null;
+          contentCheckOk: true,
+          racyCheckOk: true,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        streamingData?: { adaptiveFormats?: AdaptiveFormat[]; formats?: AdaptiveFormat[] };
+      };
+      const formats = [...(json.streamingData?.adaptiveFormats ?? []), ...(json.streamingData?.formats ?? [])];
+      const chosen = pickAudioFormat(formats, 'hifi');
+      if (!chosen?.url) continue;
+      const clen = chosen.contentLength ? parseInt(chosen.contentLength, 10) : 0;
+      if (clen <= 0) continue;
+      return {
+        url: chosen.url,
+        userAgent: profile.userAgent,
+        mimeType: chosen.mimeType.split(';')[0] || 'audio/mp4',
+        contentLength: clen,
+      };
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
