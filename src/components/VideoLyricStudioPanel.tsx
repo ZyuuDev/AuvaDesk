@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { StageLyricStyle } from '@shared/types';
+import { audioDsp } from '../audio/dspEngine';
 import { useApp } from '../context/AppContext';
 import { IconDownload, IconPlay } from './Icons';
 
@@ -25,15 +26,18 @@ const LYRIC_STYLES: Array<[StageLyricStyle, string]> = [
 ];
 
 export function VideoLyricStudioPanel() {
-  const { currentSong, lyrics, showToast } = useApp();
+  const { currentSong, duration, lyrics, seekTo, isPlaying, togglePlay, showToast } = useApp();
   const [style, setStyle] = useState<StageLyricStyle>('stack3d');
   const [palette, setPalette] = useState<string>('Sampul');
   const [fx, setFx] = useState<string>('Cahaya');
   const [ratio, setRatio] = useState<'9:16' | '1:1' | '16:9'>('9:16');
   const [clipSec, setClipSec] = useState<15 | 30 | 60>(30);
+  const [startSec, setStartSec] = useState(0);
+  const [includeAudio, setIncludeAudio] = useState(true);
   const [showLogo, setShowLogo] = useState(true);
   const [recording, setRecording] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maxStart = Math.max(0, Math.floor((duration || currentSong?.durationSec || 180) - clipSec));
 
   useEffect(() => {
     let raf = 0;
@@ -119,12 +123,25 @@ export function VideoLyricStudioPanel() {
     if (!canvas || recording) return;
     setRecording(true);
     try {
-      const stream = canvas.captureStream(30);
-      const rec = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      if (includeAudio && currentSong) {
+        seekTo(startSec);
+        if (!isPlaying) await togglePlay().catch(() => {});
+      }
+      const videoStream = canvas.captureStream(30);
+      const audioStream = includeAudio ? audioDsp.getOutputMediaStream() : null;
+      const combinedTracks = [
+        ...videoStream.getVideoTracks(),
+        ...(audioStream ? audioStream.getAudioTracks() : []),
+      ];
+      const stream = new MediaStream(combinedTracks);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+        ? 'video/webm;codecs=vp8,opus'
+        : 'video/webm';
+      const rec = new MediaRecorder(stream, { mimeType });
       const chunks: Blob[] = [];
       rec.ondataavailable = (ev) => ev.data.size > 0 && chunks.push(ev.data);
       rec.start();
-      await new Promise((r) => setTimeout(r, Math.min(6000, clipSec * 250)));
+      await new Promise((r) => setTimeout(r, Math.min(8000, clipSec * 250)));
       rec.stop();
       await new Promise((r) => (rec.onstop = r));
       const blob = new Blob(chunks, { type: 'video/webm' });
@@ -136,7 +153,7 @@ export function VideoLyricStudioPanel() {
         dataBase64: btoa(bin),
         kind: 'webm',
       });
-      if (res.ok) showToast(`Video lirik tersimpan: ${res.path}`);
+      if (res.ok) showToast(`Video lirik tersimpan${includeAudio ? ' (dengan suara)' : ''}: ${res.path}`);
     } finally {
       setRecording(false);
     }
@@ -230,6 +247,30 @@ export function VideoLyricStudioPanel() {
             <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
             Tampilkan judul &amp; logo
           </label>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer', marginTop: 18 }}>
+            <input type="checkbox" checked={includeAudio} onChange={(e) => setIncludeAudio(e.target.checked)} />
+            Sertakan suara
+          </label>
+        </div>
+
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: '#acb1b8', marginBottom: 6 }}>
+            <span style={{ fontWeight: 700 }}>Mulai klip dari detik</span>
+            <span>{Math.floor(startSec / 60)}:{String(startSec % 60).padStart(2, '0')}</span>
+          </div>
+          <input
+            type="range"
+            className="seek-range"
+            min={0}
+            max={Math.max(10, maxStart)}
+            value={Math.min(startSec, Math.max(10, maxStart))}
+            onChange={(e) => {
+              const s = parseInt(e.target.value, 10);
+              setStartSec(s);
+              if (currentSong) seekTo(s);
+            }}
+          />
         </div>
       </div>
     </div>

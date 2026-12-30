@@ -1,11 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { LiquidWaterCanvas } from './components/CanvasVisuals';
 import { GlobalModals } from './components/GlobalModals';
 import { StageOverlays } from './components/Overlays';
 import { PlayerBar } from './components/PlayerBar';
 import { RightDrawer } from './components/RightDrawer';
 import { Sidebar } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
+import {
+  AllShelvesView,
+  CacheView,
+  ChartsView,
+  CollectionGridView,
+  ExternalPreviewView,
+  ReleasesView,
+} from './views/BrowsePages';
 import { AlbumDetailView, ArtistDetailView } from './views/DetailViews';
 import { DjStudioView } from './views/DjStudioView';
 import { EqView } from './views/EqView';
@@ -193,8 +202,17 @@ function Shell() {
           {activeTab === 'account' && <AccountView />}
           {activeTab === 'artist' && <ArtistDetailView />}
           {activeTab === 'album' && <AlbumDetailView />}
+          {activeTab === 'shelves' && <AllShelvesView />}
+          {activeTab === 'releases' && <ReleasesView />}
+          {activeTab === 'charts' && <ChartsView />}
+          {activeTab === 'cache' && <CacheView />}
+          {activeTab === 'collection_grid' && <CollectionGridView />}
+          {activeTab === 'external_preview' && <ExternalPreviewView />}
         </main>
       </div>
+
+      {/* Liquid Glass Water Ripple Canvas (a/je ring0..ring2, zero layout shift!) */}
+      <LiquidWaterCanvas />
 
       {/* Floating Right Translucent Liquid Glass Drawer (Lirik / Antrean / Chord / Versi) */}
       <RightDrawer />

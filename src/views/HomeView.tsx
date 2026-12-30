@@ -314,7 +314,17 @@ export function HomeView() {
       });
     }
 
-    return tabs;
+    // Deduplicate shelf tabs by normalized title (strips emojis/symbols so "Hujan + Perasaan" never duplicates)
+    const seenNorm = new Set<string>();
+    return tabs.filter((t) => {
+      const norm = t.label
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+      if (!norm || seenNorm.has(norm)) return false;
+      seenNorm.add(norm);
+      return true;
+    });
   }, [heroPool, quickSongs, otherSections, stats, playlists, artPool, hiddenShelves, isId]);
 
   const activeShelf = shelfTabs.find((t) => t.key === activeShelfKey) ?? shelfTabs[0] ?? null;
@@ -390,7 +400,17 @@ export function HomeView() {
               >
                 <IconHeart size={17} />
               </button>
-              <button type="button" className="btn-circle-glass" title="Sematkan">
+              <button
+                type="button"
+                className="btn-circle-glass"
+                onClick={async () => {
+                  const pl = await window.auva.createPlaylist(collectionView.title, collectionView.songs);
+                  await window.auva.togglePinPlaylist(pl.id);
+                  await refreshLibrary();
+                  showToast(isId ? 'Playlist disematkan ke Pustaka.' : 'Pinned to Library.');
+                }}
+                title={isId ? 'Sematkan' : 'Pin'}
+              >
                 <IconPin size={17} />
               </button>
             </div>
@@ -599,9 +619,17 @@ export function HomeView() {
             ))}
           </div>
 
-          <button type="button" className="btn-secondary" onClick={() => setShowAllShelvesModal(true)}>
-            {isId ? 'Semua rak' : 'All shelves'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <button type="button" className="btn-secondary" onClick={() => setActiveTab('releases')}>
+              {isId ? 'Rilis baru' : 'New releases'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setActiveTab('charts')}>
+              {isId ? 'Tangga lagu' : 'Charts'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setActiveTab('shelves')}>
+              {isId ? 'Semua rak' : 'All shelves'}
+            </button>
+          </div>
         </div>
 
         {/* SIGNATURE ACCORDION VERTICAL-SPINE CAROUSEL (NO SCROLLBAR!) */}

@@ -93,7 +93,14 @@ export function ArtistDetailView() {
                 </div>
               </div>
               <div className="shelf-scroll">
-                {albums.map((al) => (
+                {albums
+                  .filter((al) => {
+                    const sub = `${al.subtitle} ${al.title}`.toLowerCase();
+                    if (discogTab === 'all') return true;
+                    if (discogTab === 'single') return sub.includes('single') || /\bep\b/.test(sub);
+                    return !sub.includes('single');
+                  })
+                  .map((al) => (
                   <button
                     key={al.id}
                     type="button"

@@ -15,6 +15,18 @@ export type DjFxId =
 
 export type AutoDjTransition = 'auto' | 'smooth' | 'sweep' | 'echo' | 'roll' | 'brake' | 'cut';
 
+export type SamplerPadId =
+  | 'airhorn'
+  | 'siren'
+  | 'riser'
+  | 'impact'
+  | 'kick'
+  | 'snare'
+  | 'clap'
+  | 'hihat'
+  | 'rim'
+  | 'laser';
+
 export interface DeckNodes {
   audio: HTMLAudioElement;
   source: MediaElementAudioSourceNode;
@@ -97,6 +109,12 @@ export class DjAudioEngine {
   private isRecording = false;
   private gateTimer: number | null = null;
   private phaserTimer: number | null = null;
+  private slipRollTimer: number | null = null;
+  private transitionRaf: number | null = null;
+  private hotCues: Record<'A' | 'B', Array<number | null>> = {
+    A: [null, null, null, null],
+    B: [null, null, null, null],
+  };
   private crossfade = 0.5; // 0 = full A, 1 = full B
 
   ensureInit(): { deckA: HTMLAudioElement; deckB: HTMLAudioElement } {
@@ -343,6 +361,238 @@ export class DjAudioEngine {
     }
   }
 
+  setFilterCurveValue(normMinus1To1: number): void {
+    if (!this.ctx || !this.fxFilter) return;
+    const now = this.ctx.currentTime;
+    const v = Math.max(-1, Math.min(1, normMinus1To1));
+    if (Math.abs(v) < 0.08) {
+      this.fxFilter.type = 'allpass';
+      this.fxFilter.Q.setTargetAtTime(1, now, 0.04);
+    } else if (v > 0) {
+      // High-pass sweep: 120 Hz -> 4200 Hz
+      this.fxFilter.type = 'highpass';
+      this.fxFilter.frequency.setTargetAtTime(120 * Math.pow(35, v), now, 0.035);
+      this.fxFilter.Q.setTargetAtTime(1.5 + v * 2.8, now, 0.04);
+    } else {
+      // Low-pass sweep: 16000 Hz -> 220 Hz
+      this.fxFilter.type = 'lowpass';
+      this.fxFilter.frequency.setTargetAtTime(16000 * Math.pow(220 / 16000, -v), now, 0.035);
+      this.fxFilter.Q.setTargetAtTime(1.5 + -v * 2.8, now, 0.04);
+    }
+  }
+
+  setHotCue(which: 'A' | 'B', slot: number): number | null {
+    const deck = this.getDeck(which);
+    const t = deck.audio.currentTime || 0;
+    this.hotCues[which][slot] = t;
+    return t;
+  }
+
+  jumpHotCue(which: 'A' | 'B', slot: number): boolean {
+    const t = this.hotCues[which][slot];
+    if (t == null) return false;
+    const deck = this.getDeck(which);
+    deck.audio.currentTime = t;
+    return true;
+  }
+
+  clearHotCue(which: 'A' | 'B', slot: number): void {
+    this.hotCues[which][slot] = null;
+  }
+
+  getHotCues(which: 'A' | 'B'): Array<number | null> {
+    return [...this.hotCues[which]];
+  }
+
+  triggerSlipRoll(which: 'A' | 'B', bpm: number, beats = 0.5, active = true): void {
+    if (this.slipRollTimer) {
+      window.clearInterval(this.slipRollTimer);
+      this.slipRollTimer = null;
+    }
+    if (!active) return;
+    const deck = this.getDeck(which);
+    const anchor = deck.audio.currentTime || 0;
+    const ms = Math.max(85, Math.round((60 / Math.max(60, bpm)) * beats * 1000));
+    this.slipRollTimer = window.setInterval(() => {
+      if (!deck.audio.paused) {
+        deck.audio.currentTime = anchor;
+      }
+    }, ms);
+  }
+
+  syncBpm(sourceBpm: number, targetBpm: number, targetDeck: 'A' | 'B'): number {
+    const ratio = Math.max(0.65, Math.min(1.5, sourceBpm / Math.max(60, targetBpm)));
+    const deck = this.getDeck(targetDeck);
+    deck.audio.playbackRate = ratio;
+    return ratio;
+  }
+
+  // Real 7-type AutoDJ transition ramps (auto/smooth/sweep/echo/roll/brake/cut)
+  runAutoTransition(
+    fromDeck: 'A' | 'B',
+    toDeck: 'A' | 'B',
+    kind: AutoDjTransition,
+    durationMs = 4500,
+    onCrossfade?: (val: number) => void,
+    onDone?: () => void,
+  ): void {
+    if (this.transitionRaf) cancelAnimationFrame(this.transitionRaf);
+    this.ensureInit();
+    const outDeck = this.getDeck(fromDeck);
+    const inDeck = this.getDeck(toDeck);
+    const startVal = fromDeck === 'A' ? 0 : 1;
+    const endVal = toDeck === 'B' ? 1 : 0;
+    const resolved: Exclude<AutoDjTransition, 'auto'> =
+      kind === 'auto'
+        ? (['smooth', 'sweep', 'echo', 'roll', 'brake'] as const)[Math.floor(Math.random() * 5)]
+        : kind;
+
+    if (inDeck.audio.src && inDeck.audio.paused) {
+      inDeck.audio.play().catch(() => {});
+    }
+
+    if (resolved === 'cut') {
+      this.setCrossfader(endVal);
+      onCrossfade?.(endVal);
+      outDeck.audio.pause();
+      onDone?.();
+      return;
+    }
+
+    const totalMs = resolved === 'brake' ? Math.min(2200, durationMs) : Math.max(1500, durationMs);
+    const t0 = performance.now();
+    const origOutRate = outDeck.audio.playbackRate || 1;
+    const rollAnchor = outDeck.audio.currentTime || 0;
+
+    if (resolved === 'echo' && this.echoWet && this.ctx) {
+      this.echoWet.gain.setTargetAtTime(0.68, this.ctx.currentTime, 0.08);
+    }
+
+    const step = (now: number) => {
+      const p = Math.min(1, (now - t0) / totalMs);
+      const ease = p * p * (3 - 2 * p);
+      const cf = startVal + (endVal - startVal) * ease;
+      this.setCrossfader(cf);
+      onCrossfade?.(cf);
+
+      if (resolved === 'sweep') {
+        this.setFilterCurveValue(Math.sin(p * Math.PI) * 0.82);
+      } else if (resolved === 'brake') {
+        outDeck.audio.playbackRate = Math.max(0.25, origOutRate * (1 - p * 0.78));
+      } else if (resolved === 'roll' && p < 0.75) {
+        const beatSlice = 0.25;
+        if ((outDeck.audio.currentTime || 0) - rollAnchor > beatSlice) {
+          outDeck.audio.currentTime = rollAnchor;
+        }
+      }
+
+      if (p < 1) {
+        this.transitionRaf = requestAnimationFrame(step);
+      } else {
+        this.transitionRaf = null;
+        outDeck.audio.pause();
+        outDeck.audio.playbackRate = origOutRate;
+        this.setFilterCurveValue(0);
+        if (this.echoWet && this.ctx) this.echoWet.gain.setTargetAtTime(0, this.ctx.currentTime, 0.12);
+        onDone?.();
+      }
+    };
+    this.transitionRaf = requestAnimationFrame(step);
+  }
+
+  // 10-sound Web Audio live DJ Synth Sampler (Airhorn, Sirene, Riser, Impact, Kick, Snare, Clap, Hi-hat, Rim, Laser)
+  triggerSample(id: SamplerPadId): void {
+    this.ensureInit();
+    if (!this.ctx || !this.masterBus) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.value = 0.65;
+    out.connect(this.masterBus);
+
+    if (id === 'kick') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+      g.gain.setValueAtTime(1, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } else if (id === 'snare' || id === 'clap' || id === 'hihat') {
+      const dur = id === 'hihat' ? 0.08 : id === 'clap' ? 0.2 : 0.18;
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      const flt = ctx.createBiquadFilter();
+      flt.type = id === 'hihat' ? 'highpass' : 'bandpass';
+      flt.frequency.value = id === 'hihat' ? 7500 : id === 'clap' ? 1400 : 1800;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(id === 'hihat' ? 0.45 : 0.85, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      noise.connect(flt);
+      flt.connect(g);
+      g.connect(out);
+      noise.start(now);
+    } else if (id === 'airhorn') {
+      [440, 554.37, 659.25].forEach((freq) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq * 0.92, now);
+        osc.frequency.linearRampToValueAtTime(freq, now + 0.05);
+        g.gain.setValueAtTime(0.28, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.68);
+      });
+    } else if (id === 'siren' || id === 'riser' || id === 'laser') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = id === 'laser' ? 'sawtooth' : 'triangle';
+      const dur = id === 'riser' ? 1.1 : id === 'siren' ? 0.85 : 0.25;
+      if (id === 'siren') {
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.linearRampToValueAtTime(1180, now + 0.42);
+        osc.frequency.linearRampToValueAtTime(520, now + 0.84);
+      } else if (id === 'riser') {
+        osc.frequency.setValueAtTime(180, now);
+        osc.frequency.exponentialRampToValueAtTime(2400, now + dur);
+      } else {
+        osc.frequency.setValueAtTime(1800, now);
+        osc.frequency.exponentialRampToValueAtTime(120, now + dur);
+      }
+      g.gain.setValueAtTime(0.45, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + dur + 0.04);
+    } else {
+      // impact or rim
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = id === 'impact' ? 'sine' : 'square';
+      const dur = id === 'impact' ? 0.85 : 0.06;
+      osc.frequency.setValueAtTime(id === 'impact' ? 92 : 980, now);
+      osc.frequency.exponentialRampToValueAtTime(id === 'impact' ? 28 : 420, now + dur);
+      g.gain.setValueAtTime(id === 'impact' ? 0.95 : 0.5, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
   getDeckWaveform(which: 'A' | 'B'): Uint8Array {
     const deck = which === 'A' ? this.deckA : this.deckB;
     const out = new Uint8Array(64);
@@ -397,8 +647,12 @@ export class DjAudioEngine {
     } catch {}
     if (this.gateTimer) window.clearInterval(this.gateTimer);
     if (this.phaserTimer) window.clearInterval(this.phaserTimer);
+    if (this.slipRollTimer) window.clearInterval(this.slipRollTimer);
+    if (this.transitionRaf) cancelAnimationFrame(this.transitionRaf);
     this.gateTimer = null;
     this.phaserTimer = null;
+    this.slipRollTimer = null;
+    this.transitionRaf = null;
   }
 }
 

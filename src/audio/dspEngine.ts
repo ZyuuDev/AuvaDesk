@@ -264,6 +264,7 @@ export class AudioDspEngine {
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
   private fadeGain: GainNode | null = null;
+  private mediaDest: MediaStreamAudioDestinationNode | null = null;
   private attachedEl: HTMLAudioElement | null = null;
   private freqBuf = new Uint8Array(128);
   private prevFreqBuf = new Uint8Array(128);
@@ -397,10 +398,21 @@ export class AudioDspEngine {
     analyser.connect(fadeGain);
     fadeGain.connect(masterGain);
     masterGain.connect(ctx.destination);
+    try {
+      const dest = ctx.createMediaStreamDestination();
+      masterGain.connect(dest);
+      this.mediaDest = dest;
+    } catch {
+      this.mediaDest = null;
+    }
 
     if (this.currentEq) {
       this.applyEq(this.currentEq, this.currentLoudnessDb);
     }
+  }
+
+  getOutputMediaStream(): MediaStream | null {
+    return this.mediaDest?.stream ?? null;
   }
 
   async resume(): Promise<void> {
@@ -478,13 +490,20 @@ export class AudioDspEngine {
     const stemMode: StemMode = bypass ? 'full' : eq.stemMode ?? 'full';
 
     if (this.attachedEl) {
-      const rate = bypass ? 1.0 : Math.max(0.5, Math.min(2.0, eq.playbackRate || 1.0));
-      this.attachedEl.playbackRate = rate;
+      const baseRate = Math.max(0.5, Math.min(2.0, eq.playbackRate || 1.0));
+      const pitchSemi = eq.pitchSemitones ?? 0;
+      const hasPitchShift = Math.abs(pitchSemi) > 0.01;
+      const effectiveRate = bypass
+        ? 1.0
+        : hasPitchShift && Math.abs(baseRate - 1.0) < 0.01
+          ? Math.max(0.5, Math.min(2.0, Math.pow(2, pitchSemi / 12)))
+          : baseRate;
+      this.attachedEl.playbackRate = effectiveRate;
       const elWithPitch = this.attachedEl as HTMLAudioElement & {
         preservesPitch?: boolean;
         webkitPreservesPitch?: boolean;
       };
-      const preserve = bypass ? true : eq.preservesPitch;
+      const preserve = bypass ? true : hasPitchShift ? false : eq.preservesPitch;
       if ('preservesPitch' in elWithPitch) elWithPitch.preservesPitch = preserve;
       if ('webkitPreservesPitch' in elWithPitch) elWithPitch.webkitPreservesPitch = preserve;
     }

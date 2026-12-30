@@ -116,12 +116,44 @@ export function SettingsView() {
   const [searchQ, setSearchQ] = useState('');
   const [islandTab, setIslandTab] = useState<'gaya' | 'isi' | 'laku'>('gaya');
   const [miniTab, setMiniTab] = useState<'gaya' | 'isi' | 'laku'>('gaya');
+  const [recordingHotkey, setRecordingHotkey] = useState(false);
+  const [licensesOpen, setLicensesOpen] = useState(false);
+  const [licensesList, setLicensesList] = useState<Array<{ id: string; name: string; group: string; licence: string; detail: string }>>([]);
   const [sysInfo, setSysInfo] = useState<Awaited<ReturnType<typeof window.auva.getSystemInfo>> | null>(null);
   const [storage, setStorage] = useState<Awaited<ReturnType<typeof window.auva.getStorageStats>> | null>(null);
 
   const islandCfg: IslandConfig = { ...DEFAULT_ISLAND, ...(settings.islandConfig ?? {}) };
   const miniCfg: MiniPlayerConfig = { ...DEFAULT_MINI, ...(settings.miniPlayerConfig ?? {}) };
   const scriptsCfg: RomanizeScripts = { ...DEFAULT_SCRIPTS, ...(settings.romanizeScripts ?? {}) };
+
+  useEffect(() => {
+    if (!recordingHotkey) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRecordingHotkey(false);
+        return;
+      }
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+      const parts: string[] = [];
+      if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      const mainKey = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+      if (parts.length === 0) {
+        showToast('Gunakan minimal satu tombol pengubah (Ctrl / Alt / Shift).');
+        return;
+      }
+      parts.push(mainKey);
+      const combo = parts.join('+');
+      updateSettings({ islandConfig: { ...islandCfg, hotkey: combo } });
+      setRecordingHotkey(false);
+      showToast(`Pintasan Dynamic Island diatur ke ${combo}.`);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [recordingHotkey, islandCfg, updateSettings, showToast]);
 
   useEffect(() => {
     if (settingsSection === 'about') window.auva?.getSystemInfo().then(setSysInfo).catch(() => {});
@@ -506,10 +538,10 @@ export function SettingsView() {
             <div className="setting-row">
               <div>
                 <div className="setting-label">Atur urutan &amp; sembunyikan rak Beranda</div>
-                <div className="setting-desc">Buka tombol "Semua rak" di halaman Beranda untuk mengatur tampilan rak.</div>
+                <div className="setting-desc">Buka halaman "Semua rak" untuk mengatur urutan &amp; visibilitas rak.</div>
               </div>
-              <button type="button" className="btn-secondary" onClick={() => setActiveTab('home')}>
-                Buka Beranda
+              <button type="button" className="btn-secondary" onClick={() => setActiveTab('shelves')}>
+                Buka Semua rak
               </button>
             </div>
           </div>
@@ -531,6 +563,63 @@ export function SettingsView() {
                 >
                   <span className="toggle-thumb" />
                 </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Ukuran teks lirik</div>
+                  <div className="setting-desc">{settings.lyricsFontSize ?? 21} px</div>
+                </div>
+                <div style={{ width: 180 }}>
+                  <div className="bar-slider-wrap thick">
+                    <div className="bar-slider-track">
+                      <div className="bar-slider-fill" style={{ width: `${(((settings.lyricsFontSize ?? 21) - 16) / 14) * 100}%` }} />
+                    </div>
+                    <input
+                      type="range"
+                      className="bar-slider-input"
+                      min={16}
+                      max={30}
+                      value={settings.lyricsFontSize ?? 21}
+                      onChange={(e) => updateSettings({ lyricsFontSize: parseInt(e.target.value, 10) })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Jarak antar baris lirik</div>
+                  <div className="setting-desc">{settings.lyricsLineGap ?? 18} px</div>
+                </div>
+                <div style={{ width: 180 }}>
+                  <div className="bar-slider-wrap thick">
+                    <div className="bar-slider-track">
+                      <div className="bar-slider-fill" style={{ width: `${(((settings.lyricsLineGap ?? 18) - 12) / 16) * 100}%` }} />
+                    </div>
+                    <input
+                      type="range"
+                      className="bar-slider-input"
+                      min={12}
+                      max={28}
+                      value={settings.lyricsLineGap ?? 18}
+                      onChange={(e) => updateSettings({ lyricsLineGap: parseInt(e.target.value, 10) })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Perataan lirik</div>
+                </div>
+                <div className="tab-bar">
+                  {([['left', 'Rata kiri'], ['center', 'Rata tengah']] as const).map(([al, lbl]) => (
+                    <button key={al} type="button" className={`tab-btn${(settings.lyricsAlign || 'left') === al ? ' active' : ''}`} onClick={() => updateSettings({ lyricsAlign: al })}>
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="setting-row">
@@ -579,7 +668,7 @@ export function SettingsView() {
               <div className="setting-row">
                 <div>
                   <div className="setting-label">Terjemahan otomatis</div>
-                  <div className="setting-desc">Terjemahkan lirik lagu asing secara otomatis.</div>
+                  <div className="setting-desc">Terjemahkan lirik semua lagu secara otomatis.</div>
                 </div>
                 <button
                   type="button"
@@ -588,6 +677,70 @@ export function SettingsView() {
                 >
                   <span className="toggle-thumb" />
                 </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Otomatis untuk lagu bahasa asing</div>
+                  <div className="setting-desc">Aktif otomatis saat lirik berbahasa asing (Inggris, Jepang, Korea, dll.).</div>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle-switch${settings.autoTranslateForeign ? ' on' : ''}`}
+                  onClick={() => updateSettings({ autoTranslateForeign: !settings.autoTranslateForeign })}
+                >
+                  <span className="toggle-thumb" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Tampilan terjemahan</div>
+                </div>
+                <div className="tab-bar">
+                  {([['under', 'Di bawah asli'], ['replace', 'Ganti teks asli']] as const).map(([dm, lbl]) => (
+                    <button key={dm} type="button" className={`tab-btn${(settings.translationDisplayMode || 'under') === dm ? ' active' : ''}`} onClick={() => updateSettings({ translationDisplayMode: dm })}>
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Chord: Samakan nada lagu saat transpose</div>
+                  <div className="setting-desc">Otomatis ubah nada audio saat tombol transpose chord ditekan.</div>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle-switch${settings.chordSyncPitch ? ' on' : ''}`}
+                  onClick={() => updateSettings({ chordSyncPitch: !settings.chordSyncPitch })}
+                >
+                  <span className="toggle-thumb" />
+                </button>
+              </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Chord: Kecepatan gulir otomatis</div>
+                  <div className="setting-desc">{(settings.chordScrollSpeed ?? 1).toFixed(1)}×</div>
+                </div>
+                <div style={{ width: 160 }}>
+                  <div className="bar-slider-wrap thick">
+                    <div className="bar-slider-track">
+                      <div className="bar-slider-fill" style={{ width: `${(((settings.chordScrollSpeed ?? 1) - 0.4) / 2.1) * 100}%` }} />
+                    </div>
+                    <input
+                      type="range"
+                      className="bar-slider-input"
+                      min={0.4}
+                      max={2.5}
+                      step={0.1}
+                      value={settings.chordScrollSpeed ?? 1}
+                      onChange={(e) => updateSettings({ chordScrollSpeed: parseFloat(e.target.value) })}
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="setting-row">
@@ -756,9 +909,22 @@ export function SettingsView() {
                   <div className="setting-row">
                     <div>
                       <div className="setting-label">Pintasan global</div>
-                      <div className="setting-desc">Tekan Ctrl + Alt + I dari aplikasi mana saja.</div>
+                      <div className="setting-desc">
+                        {recordingHotkey
+                          ? 'Tekan kombinasi tombol baru... (Esc untuk batal)'
+                          : `Tekan ${islandCfg.hotkey} dari aplikasi mana saja.`}
+                      </div>
                     </div>
-                    <span className="tanya-meta-chip">{islandCfg.hotkey}</span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className={recordingHotkey ? 'btn-primary' : 'btn-secondary'}
+                        style={{ minHeight: 34, fontSize: 12.5 }}
+                        onClick={() => setRecordingHotkey((v) => !v)}
+                      >
+                        {recordingHotkey ? 'Tekan kombinasi tombol...' : islandCfg.hotkey}
+                      </button>
+                    </div>
                   </div>
                   <div className="setting-row">
                     <div className="setting-label">Sembunyikan saat rekaman layar</div>
@@ -1061,9 +1227,14 @@ export function SettingsView() {
                   {storage ? `Unduhan: ${mb(storage.downloadsBytes)} · Sampul: ${mb(storage.coversBytes)} · DB: ${mb(storage.dbBytes)}` : 'Lihat daftar unduhan & pindahkan folder.'}
                 </div>
               </div>
-              <button type="button" className="btn-secondary" onClick={() => setActiveTab('downloads')}>
-                Buka Unduhan
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn-secondary" onClick={() => setActiveTab('cache')}>
+                  Cache putar
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => setActiveTab('downloads')}>
+                  Buka Unduhan
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1156,7 +1327,47 @@ export function SettingsView() {
                   </button>
                 </div>
               </div>
+
+              <div className="setting-row">
+                <div>
+                  <div className="setting-label">Lisensi sumber terbuka</div>
+                  <div className="setting-desc">Daftar komponen &amp; pustaka open-source yang digunakan AuvaDesk.</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={async () => {
+                    const list = await window.auva.getLicenses();
+                    setLicensesList(list);
+                    setLicensesOpen(true);
+                  }}
+                >
+                  Lihat lisensi
+                </button>
+              </div>
             </div>
+
+            {licensesOpen && (
+              <div className="modal-backdrop" onClick={() => setLicensesOpen(false)}>
+                <div className="modal-box" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Lisensi sumber terbuka">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <h3 className="section-title">Lisensi sumber terbuka ({licensesList.length})</h3>
+                    <button type="button" className="icon-btn" onClick={() => setLicensesOpen(false)}><IconClose size={18} /></button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {licensesList.map((lic) => (
+                      <div key={lic.id} style={{ padding: '10px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.05)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                          <strong style={{ fontSize: 13.5 }}>{lic.name}</strong>
+                          <span className="tanya-meta-chip">{lic.licence}</span>
+                        </div>
+                        <div className="setting-desc" style={{ marginTop: 3 }}>{lic.group} · {lic.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {sysInfo && (
               <div className="settings-group-card">

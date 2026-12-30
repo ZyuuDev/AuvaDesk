@@ -3,7 +3,6 @@ import type { StorageStats } from '@shared/types';
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
 import {
-  FlameGraphic,
   IconBack,
   IconClose,
   IconDownload,
@@ -14,21 +13,97 @@ import {
   IconShuffle,
   IconTrash,
 } from '../components/Icons';
+import { AnimatedFlameCanvas, tierIndexFromDays } from '../components/CanvasVisuals';
 import { TrackRow } from '../components/TrackRow';
 import { getStreakTier, STREAK_TIERS } from './YouView';
 
 /* ============================================================================
-   1. STATISTIK PAGE (a/kv, a/ep)
+   1. STATISTIK PAGE (a/kv, a/ep) - real dynamic time-range filtering
    ============================================================================ */
 export function StatsView() {
   const { settings, stats, goBack, setActiveTab, openArtist, playSong } = useApp();
   const isId = settings.language === 'id';
   const [range, setRange] = useState<'day' | 'week' | 'month' | 'year' | 'all'>('month');
 
-  const totalMin = Math.round((stats?.totalPlayedMs ?? 0) / 60000);
+  const computed = useMemo(() => {
+    const history = stats?.recentHistory ?? [];
+    const nowMs = Date.now();
+    const cutoffMs =
+      range === 'day'
+        ? nowMs - 24 * 3600 * 1000
+        : range === 'week'
+          ? nowMs - 7 * 24 * 3600 * 1000
+          : range === 'month'
+            ? nowMs - 30 * 24 * 3600 * 1000
+            : range === 'year'
+              ? nowMs - 365 * 24 * 3600 * 1000
+              : 0;
+
+    if (range === 'all' || history.length === 0) {
+      return {
+        totalPlayedMs: stats?.totalPlayedMs ?? 0,
+        totalPlays: stats?.totalPlays ?? 0,
+        activeDays: (stats?.dailyPlays ?? []).filter((d) => d.plays > 0).length,
+        uniqueSongs: stats?.uniqueSongs ?? 0,
+        uniqueArtists: stats?.uniqueArtists ?? 0,
+        hourlyPlays: stats?.hourlyPlays ?? Array(24).fill(0),
+        topSongs: stats?.topSongs ?? [],
+        topArtists: stats?.topArtists ?? [],
+      };
+    }
+
+    const filtered = history.filter((ev) => ev.startedAt >= cutoffMs);
+    let totalPlayedMs = 0;
+    const daySet = new Set<string>();
+    const hourlyPlays = Array(24).fill(0);
+    const songMap = new Map<string, { song: typeof history[number]['song']; plays: number; playedMs: number }>();
+    const artistMap = new Map<string, { artist: string; plays: number; playedMs: number; thumbnailUrl: string | null }>();
+
+    for (const ev of filtered) {
+      totalPlayedMs += ev.playedMs;
+      const dt = new Date(ev.startedAt);
+      daySet.add(dt.toISOString().slice(0, 10));
+      hourlyPlays[dt.getHours()]++;
+
+      const curSong = songMap.get(ev.song.id);
+      if (curSong) {
+        curSong.plays += 1;
+        curSong.playedMs += ev.playedMs;
+      } else {
+        songMap.set(ev.song.id, { song: ev.song, plays: 1, playedMs: ev.playedMs });
+      }
+
+      const mainArtist = ev.song.artistNames.split(/[,&]/)[0].trim() || ev.song.artistNames;
+      const curArt = artistMap.get(mainArtist);
+      if (curArt) {
+        curArt.plays += 1;
+        curArt.playedMs += ev.playedMs;
+      } else {
+        artistMap.set(mainArtist, {
+          artist: mainArtist,
+          plays: 1,
+          playedMs: ev.playedMs,
+          thumbnailUrl: ev.song.thumbnailUrl,
+        });
+      }
+    }
+
+    return {
+      totalPlayedMs,
+      totalPlays: filtered.length,
+      activeDays: daySet.size,
+      uniqueSongs: songMap.size,
+      uniqueArtists: artistMap.size,
+      hourlyPlays,
+      topSongs: Array.from(songMap.values()).sort((a, b) => b.plays - a.plays || b.playedMs - a.playedMs),
+      topArtists: Array.from(artistMap.values()).sort((a, b) => b.plays - a.plays || b.playedMs - a.playedMs),
+    };
+  }, [stats, range]);
+
+  const totalMin = Math.round(computed.totalPlayedMs / 60000);
   const totalHrs = (totalMin / 60).toFixed(1);
-  const activeDays = (stats?.dailyPlays ?? []).filter((d) => d.plays > 0).length;
-  const maxHour = Math.max(1, ...(stats?.hourlyPlays ?? [1]));
+  const activeDays = computed.activeDays;
+  const maxHour = Math.max(1, ...computed.hourlyPlays);
 
   return (
     <div className="page-stack">
@@ -68,7 +143,7 @@ export function StatsView() {
         </div>
         <div className="kpi-card">
           <div className="kpi-label">{isId ? 'Total pemutaran' : 'Total plays'}</div>
-          <div className="kpi-value">{stats?.totalPlays ?? 0}</div>
+          <div className="kpi-value">{computed.totalPlays}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">{isId ? 'Hari aktif' : 'Active days'}</div>
@@ -76,14 +151,14 @@ export function StatsView() {
         </div>
         <div className="kpi-card">
           <div className="kpi-label">{isId ? 'Lagu / Artis unik' : 'Unique songs / artists'}</div>
-          <div className="kpi-value">{stats?.uniqueSongs ?? 0} / {stats?.uniqueArtists ?? 0}</div>
+          <div className="kpi-value">{computed.uniqueSongs} / {computed.uniqueArtists}</div>
         </div>
       </div>
 
       <div className="panel-card">
         <h2 className="section-title">{isId ? 'Jam paling aktif (24 jam)' : 'Listening clock'}</h2>
         <div className="clock-chart">
-          {(stats?.hourlyPlays ?? Array(24).fill(0)).map((v, hr) => (
+          {computed.hourlyPlays.map((v, hr) => (
             <div key={hr} className="clock-bar-col" title={`${String(hr).padStart(2, '0')}:00 · ${v}x`}>
               <div className="clock-bar" style={{ height: `${Math.max(4, Math.round((v / maxHour) * 100))}%`, opacity: v > 0 ? 1 : 0.2 }} />
               <span className="clock-hour">{hr % 3 === 0 ? hr : ''}</span>
@@ -92,11 +167,11 @@ export function StatsView() {
         </div>
       </div>
 
-      {stats && stats.topArtists.length > 0 && (
+      {computed.topArtists.length > 0 && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <h2 className="section-title">{isId ? 'Artis paling sering diputar' : 'Top artists'}</h2>
           <div className="artist-circle-row">
-            {stats.topArtists.slice(0, 10).map((ar) => (
+            {computed.topArtists.slice(0, 10).map((ar) => (
               <button key={ar.artist} type="button" className="artist-circle-card" onClick={() => openArtist({ name: ar.artist, thumbnailUrl: ar.thumbnailUrl })}>
                 {ar.thumbnailUrl ? (
                   <img className="artist-circle-img" src={ar.thumbnailUrl} alt="" />
@@ -113,17 +188,17 @@ export function StatsView() {
         </section>
       )}
 
-      {stats && stats.topSongs.length > 0 && (
+      {computed.topSongs.length > 0 && (
         <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h2 className="section-title">{isId ? 'Lagu paling sering diputar' : 'Most played songs'}</h2>
-            <button type="button" className="btn-secondary" onClick={() => playSong(stats.topSongs[0].song, stats.topSongs.map((x) => x.song))}>
+            <button type="button" className="btn-secondary" onClick={() => playSong(computed.topSongs[0].song, computed.topSongs.map((x) => x.song))}>
               <IconPlay size={14} /> Putar semua
             </button>
           </div>
           <div className="track-list">
-            {stats.topSongs.slice(0, 20).map((item, idx) => (
-              <TrackRow key={item.song.id} song={item.song} index={idx} queueContext={stats.topSongs.map((x) => x.song)} midText={`${item.plays} kali`} />
+            {computed.topSongs.slice(0, 20).map((item, idx) => (
+              <TrackRow key={item.song.id} song={item.song} index={idx} queueContext={computed.topSongs.map((x) => x.song)} midText={`${item.plays} kali`} />
             ))}
           </div>
         </section>
@@ -139,10 +214,14 @@ export function StreakView() {
   const { settings, stats, goBack } = useApp();
   const isId = settings.language === 'id';
   const [monthOffset, setMonthOffset] = useState(0);
+  const [previewTierIdx, setPreviewTierIdx] = useState<number | null>(null);
 
   const streakDays = stats?.currentStreakDays ?? 0;
   const longest = stats?.longestStreakDays ?? streakDays;
   const tier = getStreakTier(streakDays);
+  const activeTierIdx = previewTierIdx ?? tierIndexFromDays(streakDays);
+  const heroLit = previewTierIdx !== null ? true : streakDays > 0;
+  const heroTierName = STREAK_TIERS[activeTierIdx]?.name || tier.name;
   const activeDaySet = useMemo(() => new Set((stats?.dailyPlays ?? []).filter((d) => d.plays > 0).map((d) => d.day)), [stats]);
 
   const calDate = new Date();
@@ -166,8 +245,10 @@ export function StreakView() {
 
       <div className="eq-layout">
         <div className="panel-card" style={{ alignItems: 'center', textAlign: 'center', padding: 30 }}>
-          <FlameGraphic size={112} lit={streakDays > 0} />
-          <div style={{ fontSize: 14, fontWeight: 700, color: '#ff9a1f' }}>{tier.name}</div>
+          <AnimatedFlameCanvas tier={activeTierIdx} lit={heroLit} size={114} />
+          <div style={{ fontSize: 14, fontWeight: 700, color: '#ff9a1f' }}>
+            {heroTierName}{previewTierIdx !== null ? ' · Pratinjau' : ''}
+          </div>
           <div style={{ fontFamily: 'var(--font-display)', fontSize: 64, fontWeight: 800, lineHeight: 0.96 }}>{streakDays}</div>
           <div style={{ fontSize: 15, fontWeight: 700 }}>{isId ? 'hari beruntun' : 'day streak'}</div>
           <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
@@ -210,13 +291,49 @@ export function StreakView() {
       </div>
 
       <div className="panel-card">
-        <h2 className="section-title">{isId ? 'Api kamu (10 tingkatan)' : 'Flame tiers'}</h2>
-        <div className="preset-chips">
-          {STREAK_TIERS.map((t) => (
-            <div key={t.name} className={`preset-chip${streakDays >= t.minDays ? ' active' : ''}`}>
-              {t.name} ({t.minDays}+ hari)
-            </div>
-          ))}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <h2 className="section-title">{isId ? 'Api kamu (10 tingkatan)' : 'Flame tiers'}</h2>
+          <span className="setting-desc">
+            {previewTierIdx !== null
+              ? 'Klik lagi untuk kembali ke api saat ini'
+              : 'Klik tingkatan mana saja untuk pratinjau animasi apinya'}
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(136px, 1fr))', gap: 12 }}>
+          {STREAK_TIERS.map((t, idx) => {
+            const unlocked = streakDays >= t.minDays;
+            const isPreviewed = previewTierIdx === idx;
+            return (
+              <button
+                key={t.name}
+                type="button"
+                onClick={() => setPreviewTierIdx((cur) => (cur === idx ? null : idx))}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '14px 10px',
+                  borderRadius: 18,
+                  background: isPreviewed
+                    ? 'rgba(59, 149, 210, 0.22)'
+                    : unlocked
+                      ? 'rgba(255,255,255,0.1)'
+                      : 'rgba(255,255,255,0.035)',
+                  border: isPreviewed
+                    ? '1px solid rgba(116, 192, 245, 0.65)'
+                    : unlocked
+                      ? '1px solid rgba(255,255,255,0.24)'
+                      : '1px solid rgba(255,255,255,0.08)',
+                  opacity: unlocked || isPreviewed ? 1 : 0.78,
+                }}
+              >
+                <AnimatedFlameCanvas tier={idx} lit={unlocked || isPreviewed || idx === 0} size={48} animate />
+                <strong style={{ fontSize: 13.5 }}>{t.name}</strong>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{t.minDays} hari</span>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
@@ -243,28 +360,81 @@ export function RecapView() {
   const [period, setPeriod] = useState<'month' | 'quarter' | 'year' | 'all'>('year');
   const [storyIdx, setStoryIdx] = useState<number | null>(null);
 
+  const periodStats = useMemo(() => {
+    const history = stats?.recentHistory ?? [];
+    const nowMs = Date.now();
+    const cutoffMs =
+      period === 'month'
+        ? nowMs - 30 * 24 * 3600 * 1000
+        : period === 'quarter'
+          ? nowMs - 90 * 24 * 3600 * 1000
+          : period === 'year'
+            ? nowMs - 365 * 24 * 3600 * 1000
+            : 0;
+
+    if (period === 'all' || history.length === 0) {
+      return {
+        totalMin: Math.round((stats?.totalPlayedMs ?? 0) / 60000),
+        uniqueSongs: stats?.uniqueSongs ?? 0,
+        uniqueArtists: stats?.uniqueArtists ?? 0,
+        hourlyPlays: stats?.hourlyPlays ?? Array(24).fill(0),
+        topSongs: stats?.topSongs ?? [],
+        topArtists: stats?.topArtists ?? [],
+      };
+    }
+    const filtered = history.filter((h) => h.startedAt >= cutoffMs);
+    let totalMs = 0;
+    const hourlyPlays = Array(24).fill(0);
+    const sMap = new Map<string, { song: typeof history[number]['song']; plays: number; playedMs: number }>();
+    const aMap = new Map<string, { artist: string; plays: number; playedMs: number; thumbnailUrl: string | null }>();
+    for (const ev of filtered) {
+      totalMs += ev.playedMs;
+      hourlyPlays[new Date(ev.startedAt).getHours()]++;
+      const s = sMap.get(ev.song.id);
+      if (s) { s.plays++; s.playedMs += ev.playedMs; } else sMap.set(ev.song.id, { song: ev.song, plays: 1, playedMs: ev.playedMs });
+      const ar = ev.song.artistNames.split(/[,&]/)[0].trim() || ev.song.artistNames;
+      const a = aMap.get(ar);
+      if (a) { a.plays++; a.playedMs += ev.playedMs; } else aMap.set(ar, { artist: ar, plays: 1, playedMs: ev.playedMs, thumbnailUrl: ev.song.thumbnailUrl });
+    }
+    return {
+      totalMin: Math.round(totalMs / 60000),
+      uniqueSongs: sMap.size,
+      uniqueArtists: aMap.size,
+      hourlyPlays,
+      topSongs: Array.from(sMap.values()).sort((a, b) => b.plays - a.plays),
+      topArtists: Array.from(aMap.values()).sort((a, b) => b.plays - a.plays),
+    };
+  }, [stats, period]);
+
   const persona = useMemo(() => {
-    if (!stats || stats.totalPlays === 0) return PERSONAS[7];
-    const h = stats.hourlyPlays;
+    if (periodStats.uniqueSongs === 0) return PERSONAS[7];
+    const h = periodStats.hourlyPlays;
     const night = h.slice(21, 24).reduce((a, b) => a + b, 0) + h.slice(0, 4).reduce((a, b) => a + b, 0);
     const morning = h.slice(5, 11).reduce((a, b) => a + b, 0);
     const day = h.slice(11, 18).reduce((a, b) => a + b, 0);
-    if (stats.currentStreakDays >= 10) return PERSONAS[0];
+    if ((stats?.currentStreakDays ?? 0) >= 10) return PERSONAS[0];
     if (night >= morning && night >= day && night > 0) return PERSONAS[2];
     if (morning >= day && morning > 0) return PERSONAS[3];
-    if (stats.uniqueSongs >= 20) return PERSONAS[1];
+    if (periodStats.uniqueSongs >= 20) return PERSONAS[1];
     return PERSONAS[4];
-  }, [stats]);
+  }, [periodStats, stats?.currentStreakDays]);
 
-  const totalMin = Math.round((stats?.totalPlayedMs ?? 0) / 60000);
-  const topSong = stats?.topSongs?.[0] ?? null;
-  const topArtist = stats?.topArtists?.[0] ?? null;
+  const totalMin = periodStats.totalMin;
+  const topSong = periodStats.topSongs[0] ?? null;
+  const topArtist = periodStats.topArtists[0] ?? null;
+  const peakHour = periodStats.hourlyPlays.reduce((best, v, i, arr) => (v > arr[best] ? i : best), 0);
+  const periodLabel = period === 'month' ? 'Bulan ini' : period === 'quarter' ? 'Kuartal ini' : period === 'year' ? String(new Date().getFullYear()) : 'Sejak awal';
 
+  // All 8 Recap story slides (Cover, Time, Songs, People, Genre, Character, Moments, End)
   const slides = [
-    { kicker: 'Kilas balik', title: `${totalMin} menit`, sub: `${stats?.uniqueSongs ?? 0} lagu · ${stats?.uniqueArtists ?? 0} artis` },
-    { kicker: 'Karakter kamu', title: persona.name, sub: `${persona.traits.join(' · ')} · ${persona.desc}` },
+    { kicker: 'Kilas balik AuvaDesk', title: periodLabel, sub: 'Perjalanan musik yang menemanimu.' },
+    { kicker: 'Waktu dengar', title: `${totalMin} menit`, sub: `${periodStats.uniqueSongs} lagu unik · ${periodStats.uniqueArtists} artis` },
     { kicker: 'Lagu andalan', title: topSong?.song.title || 'Belum ada', sub: topSong ? `${topSong.song.artistNames} · ${topSong.plays} kali diputar` : 'Putar lagu untuk memulai' },
     { kicker: 'Artis andalan', title: topArtist?.artist || 'Belum ada', sub: topArtist ? `${topArtist.plays} kali diputar` : 'Putar musik favoritmu' },
+    { kicker: 'Jam favorit & nuansa', title: `${String(peakHour).padStart(2, '0')}:00`, sub: peakHour >= 21 || peakHour < 5 ? 'Penikmat malam & ballad tenang' : peakHour < 12 ? 'Semangat pagi & pop cerah' : 'Teman fokus & ritme produktif' },
+    { kicker: 'Karakter kamu', title: persona.name, sub: `${persona.traits.join(' · ')} · ${persona.desc}` },
+    { kicker: 'Streak terjaga', title: `${stats?.longestStreakDays ?? 0} hari`, sub: `Rekor beruntun terpanjang kamu` },
+    { kicker: 'Sampai jumpa di nada berikutnya', title: 'AuvaDesk', sub: `${totalMin} menit cerita dalam musik.` },
   ];
 
   return (
@@ -467,9 +637,10 @@ export function HistoryView() {
    5. UNDUHAN & CACHE PAGE (a/xz)
    ============================================================================ */
 export function DownloadsView() {
-  const { settings, downloads, downloadSong, deleteDownload, refreshDownloads, playSong, goBack, showToast } = useApp();
+  const { settings, downloads, downloadSong, deleteDownload, refreshDownloads, playSong, goBack, setActiveTab, showToast } = useApp();
   const isId = settings.language === 'id';
   const [q, setQ] = useState('');
+  const [sortBy, setSortBy] = useState<'recent' | 'title' | 'artist' | 'size'>('recent');
   const [storage, setStorage] = useState<StorageStats | null>(null);
 
   useEffect(() => {
@@ -478,9 +649,15 @@ export function DownloadsView() {
 
   const done = downloads.filter((d) => d.state === 'done' && Boolean(d.song));
   const active = downloads.filter((d) => d.state === 'downloading' || d.state === 'error');
-  const filtered = q.trim()
+  const filteredRaw = q.trim()
     ? done.filter((d) => `${d.song?.title || ''} ${d.song?.artistNames || ''}`.toLowerCase().includes(q.trim().toLowerCase()))
     : done;
+  const filtered = [...filteredRaw].sort((a, b) => {
+    if (sortBy === 'title') return (a.song?.title || '').localeCompare(b.song?.title || '');
+    if (sortBy === 'artist') return (a.song?.artistNames || '').localeCompare(b.song?.artistNames || '');
+    if (sortBy === 'size') return (b.totalBytes || b.bytes) - (a.totalBytes || a.bytes);
+    return 0;
+  });
   const doneSongs = filtered.map((d) => d.song!).filter(Boolean);
   const mb = (b?: number) => `${((b || 0) / (1024 * 1024)).toFixed(1)} MB`;
 
@@ -501,11 +678,20 @@ export function DownloadsView() {
             <IconSearch size={15} />
             <input type="text" className="search-input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari unduhan" />
           </div>
+          <select className="select-input" style={{ height: 38 }} value={sortBy} onChange={(e) => setSortBy(e.target.value as 'recent' | 'title' | 'artist' | 'size')}>
+            <option value="recent">Terbaru</option>
+            <option value="title">Judul</option>
+            <option value="artist">Artis</option>
+            <option value="size">Paling besar</option>
+          </select>
           {doneSongs.length > 0 && (
             <button type="button" className="btn-primary" style={{ minHeight: 38 }} onClick={() => playSong(doneSongs[0], doneSongs)}>
               <IconPlay size={14} /> Putar semua
             </button>
           )}
+          <button type="button" className="btn-secondary" onClick={() => setActiveTab('cache')}>
+            Cache putar
+          </button>
         </div>
       </div>
 
@@ -618,11 +804,65 @@ export function LocalMusicView() {
   const { settings, localSongs, refreshLibrary, playSong, goBack, showToast } = useApp();
   const [subTab, setSubTab] = useState<'songs' | 'folders'>('songs');
   const [scanning, setScanning] = useState(false);
+  const [draggingOver, setDraggingOver] = useState(false);
 
   const folders = settings.localFolders ?? [];
 
+  const handleDropAudio = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setDraggingOver(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length === 0) return;
+    const droppedSongs: Array<{ path: string; name: string }> = [];
+    for (const f of files) {
+      const fp = (f as File & { path?: string }).path;
+      if (fp && /\.(mp3|flac|m4a|ogg|opus|wav|aac|webm)$/i.test(f.name)) {
+        droppedSongs.push({ path: fp, name: f.name });
+      }
+    }
+    if (droppedSongs.length > 0) {
+      const first = droppedSongs[0];
+      const title = first.name.replace(/\.[^.]+$/, '');
+      const songObj = {
+        id: `local_drop_${Date.now()}`,
+        title,
+        artistNames: 'File Lokal',
+        artistIds: '',
+        albumId: null,
+        albumTitle: 'Drop Lokal',
+        durationSec: null,
+        thumbnailUrl: null,
+        explicit: false,
+        isVideo: false,
+        likedAt: null,
+        addedAt: Date.now(),
+        source: 'local' as const,
+        localPath: first.path,
+      };
+      await playSong(songObj);
+      showToast(`Memutar ${title} (${droppedSongs.length} file diterima).`);
+    } else {
+      const res = await window.auva.scanLocalFolders();
+      await refreshLibrary();
+      showToast(`Folder dipindai (${res.addedCount} lagu baru).`);
+    }
+  };
+
   return (
-    <div className="page-stack">
+    <div
+      className="page-stack"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDraggingOver(true);
+      }}
+      onDragLeave={() => setDraggingOver(false)}
+      onDrop={handleDropAudio}
+    >
+      {draggingOver && (
+        <div className="dropzone-glass" style={{ borderColor: '#74c0f5', background: 'rgba(59, 149, 210, 0.16)' }}>
+          <strong>Lepas file audio di sini untuk langsung memutar (MP3, FLAC, M4A, WAV, OPUS)</strong>
+        </div>
+      )}
       <div className="page-header-row">
         <div className="page-header-left">
           <button type="button" className="circle-back-btn" onClick={goBack} aria-label="Kembali">

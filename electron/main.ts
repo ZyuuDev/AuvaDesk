@@ -1347,7 +1347,8 @@ function syncSystemIntegration(s: AppSettings): void {
       globalShortcut.register('MediaNextTrack', () => sendToMain('media:command', 'next'));
       globalShortcut.register('MediaPreviousTrack', () => sendToMain('media:command', 'prev'));
     }
-    const islandKey = s.islandConfig?.hotkey || 'CommandOrControl+Alt+I';
+    const rawIslandKey = s.islandConfig?.hotkey || 'CommandOrControl+Alt+I';
+    const islandKey = rawIslandKey.replace(/\bCtrl\b/gi, 'CommandOrControl');
     if (islandKey) {
       try {
         globalShortcut.register(islandKey, () => {

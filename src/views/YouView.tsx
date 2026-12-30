@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
 import {
-  FlameGraphic,
   IconBolt,
   IconChevronRight,
   IconClock,
@@ -15,18 +14,20 @@ import {
   IconStar,
   IconWave,
 } from '../components/Icons';
+import { AnimatedFlameCanvas, tierIndexFromDays } from '../components/CanvasVisuals';
 
+// Exact 10-tier thresholds from decompiled a.tv: [0, 1, 7, 14, 30, 61, 91, 183, 365, 730]
 export const STREAK_TIERS = [
-  { name: 'Redup', minDays: 0, nextDays: 3, nextName: 'Lilin' },
-  { name: 'Lilin', minDays: 3, nextDays: 7, nextName: 'Pelita' },
+  { name: 'Redup', minDays: 0, nextDays: 1, nextName: 'Lilin' },
+  { name: 'Lilin', minDays: 1, nextDays: 7, nextName: 'Pelita' },
   { name: 'Pelita', minDays: 7, nextDays: 14, nextName: 'Obor' },
   { name: 'Obor', minDays: 14, nextDays: 30, nextName: 'Api unggun' },
-  { name: 'Api unggun', minDays: 30, nextDays: 60, nextName: 'Suar' },
-  { name: 'Suar', minDays: 60, nextDays: 100, nextName: 'Api las' },
-  { name: 'Api las', minDays: 100, nextDays: 180, nextName: 'Komet' },
-  { name: 'Komet', minDays: 180, nextDays: 270, nextName: 'Matahari' },
-  { name: 'Matahari', minDays: 270, nextDays: 365, nextName: 'Galaksi' },
-  { name: 'Galaksi', minDays: 365, nextDays: 365, nextName: 'Galaksi' },
+  { name: 'Api unggun', minDays: 30, nextDays: 61, nextName: 'Suar' },
+  { name: 'Suar', minDays: 61, nextDays: 91, nextName: 'Api las' },
+  { name: 'Api las', minDays: 91, nextDays: 183, nextName: 'Komet' },
+  { name: 'Komet', minDays: 183, nextDays: 365, nextName: 'Matahari' },
+  { name: 'Matahari', minDays: 365, nextDays: 730, nextName: 'Galaksi' },
+  { name: 'Galaksi', minDays: 730, nextDays: 730, nextName: 'Galaksi' },
 ];
 
 export function getStreakTier(days: number) {
@@ -170,7 +171,7 @@ export function YouView() {
           style={{ flexDirection: 'row', alignItems: 'center', gap: 18, textAlign: 'left' }}
           onClick={() => setActiveTab('streak')}
         >
-          <FlameGraphic size={76} lit={streakDays > 0} />
+          <AnimatedFlameCanvas tier={tierIndexFromDays(streakDays)} lit={streakDays > 0} size={74} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-muted)' }}>{tier.name}</div>
             <div style={{ fontFamily: 'var(--font-display)', fontSize: 48, fontWeight: 800, lineHeight: 1.0, letterSpacing: '-0.03em' }}>

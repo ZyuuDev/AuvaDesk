@@ -22,9 +22,10 @@ export function Sidebar({ onQuickCreatePlaylist }: SidebarProps) {
 
   const isItemActive = (id: NavTab) => {
     if (id === activeTab) return true;
+    if (id === 'home' && ['shelves', 'releases', 'charts', 'collection_grid'].includes(activeTab)) return true;
     if (id === 'settings' && (activeTab === 'eq' || activeTab === 'performance')) return true;
     if (id === 'you' && ['stats', 'streak', 'recap', 'guess', 'account'].includes(activeTab)) return true;
-    if (id === 'library' && ['downloads', 'local', 'history', 'import', 'album', 'artist'].includes(activeTab)) return true;
+    if (id === 'library' && ['downloads', 'local', 'history', 'import', 'cache', 'external_preview', 'album', 'artist'].includes(activeTab)) return true;
     return false;
   };
 

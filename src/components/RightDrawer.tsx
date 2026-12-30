@@ -35,6 +35,77 @@ export function GuitarChordSvg({
   leftHanded?: boolean;
 }) {
   const diag = lookupDiagram(name);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const w = compact ? 54 : 62;
+  const h = compact ? 60 : 68;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !diag) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.setTransform(dpr * (w / 62), 0, 0, dpr * (h / 68), 0, 0);
+    ctx.clearRect(0, 0, 62, 68);
+
+    const base = diag.baseFret ?? 1;
+    const frets = leftHanded ? [...diag.frets].reverse() : diag.frets;
+    const isLight = document.documentElement.dataset.theme === 'light';
+    const ink = isLight ? '#15181b' : '#eff1f5';
+    const muted = isLight ? 'rgba(21,24,27,0.55)' : 'rgba(239,241,245,0.58)';
+    const grid = isLight ? 'rgba(21,24,27,0.28)' : 'rgba(239,241,245,0.28)';
+
+    if (base === 1) {
+      ctx.fillStyle = ink;
+      ctx.fillRect(8, 12, 46, 3);
+    } else {
+      ctx.fillStyle = muted;
+      ctx.font = '600 9px monospace';
+      ctx.fillText(`${base}f`, 1, 23);
+    }
+
+    ctx.strokeStyle = grid;
+    ctx.lineWidth = 1;
+    for (let r = 0; r < 5; r++) {
+      ctx.beginPath();
+      ctx.moveTo(8, 14 + r * 12);
+      ctx.lineTo(54, 14 + r * 12);
+      ctx.stroke();
+    }
+    for (let s = 0; s < 6; s++) {
+      ctx.beginPath();
+      ctx.moveTo(8 + s * 9.2, 14);
+      ctx.lineTo(8 + s * 9.2, 62);
+      ctx.stroke();
+    }
+
+    frets.forEach((fret, s) => {
+      const cx = 8 + s * 9.2;
+      if (fret === -1) {
+        ctx.fillStyle = muted;
+        ctx.font = '700 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('x', cx, 9.5);
+      } else if (fret === 0) {
+        ctx.strokeStyle = muted;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(cx, 6, 2.8, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        const rel = fret - base + 1;
+        if (rel >= 1 && rel <= 4) {
+          ctx.fillStyle = isLight ? '#006ea5' : '#ffffff';
+          ctx.beginPath();
+          ctx.arc(cx, 8 + rel * 12, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    });
+  }, [diag, leftHanded, w, h]);
+
   if (!diag) {
     return (
       <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(255,255,255,0.08)', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
@@ -42,32 +113,11 @@ export function GuitarChordSvg({
       </div>
     );
   }
-  const base = diag.baseFret ?? 1;
-  const frets = leftHanded ? [...diag.frets].reverse() : diag.frets;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: compact ? '5px 7px' : '7px 9px', borderRadius: 12, background: 'rgba(255,255,255,0.08)', width: compact ? 68 : 78, flexShrink: 0 }}>
       <div style={{ fontWeight: 700, fontSize: compact ? 11.5 : 12.5, color: 'var(--accent-text)', marginBottom: 3 }}>{name}</div>
-      <svg width={compact ? 54 : 62} height={compact ? 60 : 68} viewBox="0 0 62 68" aria-label={`Guitar diagram ${name}`}>
-        {base === 1 ? (
-          <rect x="8" y="12" width="46" height="3" fill="var(--ink)" />
-        ) : (
-          <text x="1" y="23" fontSize="9" fill="var(--ink-muted)" fontFamily="monospace">{base}f</text>
-        )}
-        {[0, 1, 2, 3, 4].map((r) => (
-          <line key={r} x1="8" y1={14 + r * 12} x2="54" y2={14 + r * 12} stroke="var(--border-strong)" strokeWidth="1" />
-        ))}
-        {[0, 1, 2, 3, 4, 5].map((s) => (
-          <line key={s} x1={8 + s * 9.2} y1="14" x2={8 + s * 9.2} y2="62" stroke="var(--ink-subtle)" strokeWidth="1" />
-        ))}
-        {frets.map((fret, s) => {
-          const cx = 8 + s * 9.2;
-          if (fret === -1) return <text key={s} x={cx} y="9" textAnchor="middle" fontSize="9" fill="var(--ink-muted)">x</text>;
-          if (fret === 0) return <circle key={s} cx={cx} cy={6} r="2.8" fill="none" stroke="var(--ink-muted)" strokeWidth="1.2" />;
-          const rel = fret - base + 1;
-          if (rel < 1 || rel > 4) return null;
-          return <circle key={s} cx={cx} cy={8 + rel * 12} r="3.8" fill="#ffffff" />;
-        })}
-      </svg>
+      <canvas ref={canvasRef} style={{ width: w, height: h, display: 'block' }} aria-label={`Guitar diagram ${name}`} />
     </div>
   );
 }
@@ -97,11 +147,54 @@ export function PianoChordSvg({
   instrument?: 'piano' | 'pianika';
   compact?: boolean;
 }) {
-  const activeNotes = new Set(getChordMidiNotes(name));
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const keyW = compact ? 13 : 17;
   const width = WHITE_SEMITONES.length * keyW;
   const height = compact ? 52 : 66;
   const blackH = Math.round(height * 0.6);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const activeNotes = new Set(getChordMidiNotes(name));
+    WHITE_SEMITONES.forEach((semi, idx) => {
+      const on = activeNotes.has(semi);
+      const x = idx * keyW;
+      ctx.fillStyle = on ? '#74c0f5' : '#f2f2f5';
+      ctx.strokeStyle = '#22222a';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.roundRect(x + 0.5, 0.5, keyW - 1, height - 1, 2);
+      ctx.fill();
+      ctx.stroke();
+      if (!compact) {
+        ctx.fillStyle = on ? '#0e1114' : '#555562';
+        ctx.font = `${on ? 800 : 500} ${labelMode === 'solfege' ? 6.5 : 8}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(formatPianoKeyLabel(semi, labelMode), x + keyW / 2, height - 5);
+      }
+    });
+
+    BLACK_KEYS.forEach((bk) => {
+      const on = activeNotes.has(bk.semi);
+      const x = bk.xIdx * keyW;
+      ctx.fillStyle = on ? '#74c0f5' : '#18181f';
+      ctx.strokeStyle = '#09090c';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.roundRect(x, 0.5, keyW * 0.62, blackH, 1.5);
+      ctx.fill();
+      ctx.stroke();
+    });
+  }, [name, labelMode, compact, keyW, width, height, blackH]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: compact ? '5px 7px' : '8px 10px', borderRadius: 12, background: 'rgba(255,255,255,0.08)', flexShrink: 0 }}>
@@ -109,27 +202,7 @@ export function PianoChordSvg({
         <span style={{ fontWeight: 700, fontSize: compact ? 11.5 : 13, color: 'var(--accent-text)' }}>{name}</span>
         <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{instrument === 'pianika' ? 'Pianika' : 'Piano'}</span>
       </div>
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-label={`${instrument} chord ${name}`}>
-        {WHITE_SEMITONES.map((semi, idx) => {
-          const on = activeNotes.has(semi);
-          const x = idx * keyW;
-          return (
-            <g key={semi}>
-              <rect x={x + 0.5} y={0.5} width={keyW - 1} height={height - 1} rx={2} fill={on ? '#74c0f5' : '#f2f2f5'} stroke="#22222a" strokeWidth={0.8} />
-              {!compact && (
-                <text x={x + keyW / 2} y={height - 5} textAnchor="middle" fontSize={labelMode === 'solfege' ? 6.5 : 8} fontWeight={on ? 800 : 500} fill={on ? '#0e1114' : '#555562'}>
-                  {formatPianoKeyLabel(semi, labelMode)}
-                </text>
-              )}
-            </g>
-          );
-        })}
-        {BLACK_KEYS.map((bk) => {
-          const on = activeNotes.has(bk.semi);
-          const x = bk.xIdx * keyW;
-          return <rect key={bk.semi} x={x} y={0.5} width={keyW * 0.62} height={blackH} rx={1.5} fill={on ? '#74c0f5' : '#18181f'} stroke="#09090c" strokeWidth={0.7} />;
-        })}
-      </svg>
+      <canvas ref={canvasRef} style={{ width, height, display: 'block' }} aria-label={`${instrument} chord ${name}`} />
     </div>
   );
 }
@@ -194,6 +267,19 @@ export function RightDrawer() {
   const [leftHanded, setLeftHanded] = useState(Boolean(settings.chordLeftHanded));
   const [simplifyMode, setSimplifyMode] = useState<ChordSimplifyMode>(settings.chordSimplifyMode || 'original');
   const [keyLabels, setKeyLabels] = useState<ChordKeyLabelMode>(settings.chordKeyLabels || 'numbers');
+  const [chordAutoScroll, setChordAutoScroll] = useState(false);
+  const chordBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (rightPanel !== 'chords' || !chordAutoScroll) return;
+    const speed = Math.max(0.2, Math.min(3, settings.chordScrollSpeed ?? 1));
+    const timer = window.setInterval(() => {
+      if (chordBodyRef.current) {
+        chordBodyRef.current.scrollTop += speed * 1.4;
+      }
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [rightPanel, chordAutoScroll, settings.chordScrollSpeed]);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -495,7 +581,7 @@ export function RightDrawer() {
       )}
 
       {/* BODY */}
-      <div className="drawer-body">
+      <div className="drawer-body" ref={chordBodyRef}>
         {/* 1. LIRIK VIEW (exact ref_13_lyrics_real.png: instant big bold synced lyrics!) */}
         {rightPanel === 'lyrics' && (
           <>
@@ -575,7 +661,14 @@ export function RightDrawer() {
                 <div className="skeleton-line" style={{ width: '60%', height: 20 }} />
               </div>
             ) : lyrics?.synced && lyrics.synced.length > 0 ? (
-              <div className="lyrics-stack">
+              <div
+                className="lyrics-stack"
+                style={{
+                  gap: `${settings.lyricsLineGap ?? 18}px`,
+                  textAlign: settings.lyricsAlign === 'center' ? 'center' : 'left',
+                  alignItems: settings.lyricsAlign === 'center' ? 'center' : 'stretch',
+                }}
+              >
                 {lyrics.synced.map((line, i) => {
                   const isMatch = lyricFindQ.trim() && line.text.toLowerCase().includes(lyricFindQ.trim().toLowerCase());
                   if (lyricFindQ.trim() && !isMatch) return null;
@@ -584,17 +677,28 @@ export function RightDrawer() {
                   const isSelected = selectedLineIdxs.includes(i);
                   const rom = settings.romanizeMode !== 'off' ? romanizedLines[i] : '';
                   const tr = translatedLines[i] || '';
+                  const replaceWithTr = settings.translationDisplayMode === 'replace' && Boolean(tr);
+                  const mainLine = replaceWithTr
+                    ? tr
+                    : settings.romanizeMode === 'instead' && rom
+                      ? rom
+                      : line.text;
+                  const baseFont = settings.lyricsFontSize ?? 21;
                   return (
                     <button
                       key={`${line.timeMs}-${i}`}
                       ref={isActive ? activeLineRef : null}
                       type="button"
                       className={`lyric-line${isActive ? ' active' : isPast ? ' past' : ''}${isSelected ? ' selected-quote' : ''}`}
+                      style={{
+                        fontSize: `${isActive ? baseFont + 2 : baseFont}px`,
+                        textAlign: settings.lyricsAlign === 'center' ? 'center' : 'left',
+                      }}
                       onClick={() => (selectQuoteMode ? toggleQuoteLine(i) : seekTo(Math.max(0, (line.timeMs - shiftMs) / 1000)))}
                     >
-                      <span>{settings.romanizeMode === 'instead' && rom ? rom : line.text}</span>
-                      {settings.romanizeMode === 'under' && rom && rom !== line.text && <span className="lyric-roman">{rom}</span>}
-                      {tr && <span className="lyric-trans">{tr}</span>}
+                      <span>{mainLine}</span>
+                      {!replaceWithTr && settings.romanizeMode === 'under' && rom && rom !== line.text && <span className="lyric-roman">{rom}</span>}
+                      {!replaceWithTr && tr && <span className="lyric-trans">{tr}</span>}
                     </button>
                   );
                 })}
@@ -603,16 +707,27 @@ export function RightDrawer() {
                 </div>
               </div>
             ) : lyrics?.plain ? (
-              <div className="lyrics-stack">
+              <div
+                className="lyrics-stack"
+                style={{
+                  gap: `${settings.lyricsLineGap ?? 18}px`,
+                  textAlign: settings.lyricsAlign === 'center' ? 'center' : 'left',
+                }}
+              >
                 {lyrics.plain.split('\n').map((ln, i) => (
                   <button
                     key={i}
                     type="button"
                     className={`lyric-line${selectedLineIdxs.includes(i) ? ' selected-quote' : ''}`}
-                    style={{ color: 'var(--ink)', opacity: 0.88 }}
+                    style={{
+                      color: 'var(--ink)',
+                      opacity: 0.88,
+                      fontSize: `${settings.lyricsFontSize ?? 21}px`,
+                      textAlign: settings.lyricsAlign === 'center' ? 'center' : 'left',
+                    }}
                     onClick={() => selectQuoteMode && toggleQuoteLine(i)}
                   >
-                    {ln || ' '}
+                    {settings.translationDisplayMode === 'replace' && translatedLines[i] ? translatedLines[i] : ln || ' '}
                   </button>
                 ))}
               </div>
@@ -779,14 +894,72 @@ export function RightDrawer() {
                   </div>
                 )}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                   <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Transpose: {transposeSteps > 0 ? `+${transposeSteps}` : transposeSteps}</span>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <button type="button" className="preset-chip" onClick={() => setTransposeSteps((t) => Math.max(-6, t - 1))}>-</button>
-                    <button type="button" className="preset-chip" onClick={() => setTransposeSteps((t) => Math.min(6, t + 1))}>+</button>
+                    <button
+                      type="button"
+                      className="preset-chip"
+                      onClick={() => {
+                        const next = Math.max(-6, transposeSteps - 1);
+                        setTransposeSteps(next);
+                        if (settings.chordSyncPitch) {
+                          updateSettings({ eq: { ...settings.eq, enabled: true, pitchSemitones: next } });
+                        }
+                      }}
+                    >-</button>
+                    <button
+                      type="button"
+                      className="preset-chip"
+                      onClick={() => {
+                        const next = Math.min(6, transposeSteps + 1);
+                        setTransposeSteps(next);
+                        if (settings.chordSyncPitch) {
+                          updateSettings({ eq: { ...settings.eq, enabled: true, pitchSemitones: next } });
+                        }
+                      }}
+                    >+</button>
                     <button type="button" className="preset-chip" onClick={() => setEditingChord((v) => !v)}>
                       {editingChord ? 'Tutup editor' : 'Edit'}
                     </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className={`preset-chip${settings.chordSyncPitch ? ' active' : ''}`}
+                    onClick={() => {
+                      const nextSync = !settings.chordSyncPitch;
+                      updateSettings({
+                        chordSyncPitch: nextSync,
+                        eq: nextSync
+                          ? { ...settings.eq, enabled: transposeSteps !== 0 || settings.eq.enabled, pitchSemitones: transposeSteps }
+                          : { ...settings.eq, pitchSemitones: 0 },
+                      });
+                    }}
+                  >
+                    {isId ? 'Samakan nada lagu' : 'Sync song pitch'}
+                  </button>
+                  <button
+                    type="button"
+                    className={`preset-chip${chordAutoScroll ? ' active' : ''}`}
+                    onClick={() => setChordAutoScroll((v) => !v)}
+                  >
+                    {chordAutoScroll ? (isId ? 'Gulir otomatis: Nyala' : 'Auto-scroll: On') : (isId ? 'Gulir otomatis' : 'Auto-scroll')}
+                  </button>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                    <span>{(settings.chordScrollSpeed ?? 1).toFixed(1)}x</span>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.5}
+                      step={0.1}
+                      value={settings.chordScrollSpeed ?? 1}
+                      onChange={(e) => updateSettings({ chordScrollSpeed: parseFloat(e.target.value) })}
+                      style={{ width: 68 }}
+                      aria-label="Kecepatan gulir chord"
+                    />
                   </div>
                 </div>
 

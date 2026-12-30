@@ -15,16 +15,113 @@ import {
    7. IMPOR PLAYLIST PAGE (a/gc, a/t2: CSV/M3U/TXT + Spotify + Apple + YT)
    ============================================================================ */
 export function ImportPlaylistView() {
-  const { settings, refreshLibrary, openPlaylist, goBack, showToast } = useApp();
+  const { settings, refreshLibrary, openPlaylist, openExternalPreview, goBack, showToast } = useApp();
   const isId = settings.language === 'id';
   const [url, setUrl] = useState('');
   const [importing, setImporting] = useState(false);
+  const [previewingLink, setPreviewingLink] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [preview, setPreview] = useState<FileImportPreview | null>(null);
   const [mapTitleCol, setMapTitleCol] = useState(0);
   const [mapArtistCol, setMapArtistCol] = useState(-1);
   const [mapLinkCol, setMapLinkCol] = useState(-1);
   const [plName, setPlName] = useState('');
+
+  const parseDroppedText = (fileName: string, text: string): FileImportPreview => {
+    const ext = fileName.toLowerCase().endsWith('.m3u') || fileName.toLowerCase().endsWith('.m3u8')
+      ? 'm3u'
+      : fileName.toLowerCase().endsWith('.csv')
+        ? 'csv'
+        : 'txt';
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (ext === 'csv') {
+      const splitCsv = (ln: string) =>
+        ln.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.replace(/^"|"$/g, '').trim());
+      const headers = lines[0] ? splitCsv(lines[0]) : ['Judul', 'Artis'];
+      const rows = lines.slice(1).map(splitCsv).filter((r) => r.some(Boolean));
+      const low = headers.map((h) => h.toLowerCase());
+      const titleCol = Math.max(0, low.findIndex((h) => /title|track|song|judul|name/.test(h)));
+      const artistCol = low.findIndex((h) => /artist|artis|singer|author/.test(h));
+      const albumCol = low.findIndex((h) => /album/.test(h));
+      const linkCol = low.findIndex((h) => /url|link|uri|spotify|youtube/.test(h));
+      return {
+        ok: rows.length > 0,
+        fileName,
+        format: 'csv',
+        headers,
+        rows,
+        detectedMapping: { titleCol, artistCol, albumCol, linkCol },
+      };
+    }
+    const rows: string[][] = [];
+    for (const ln of lines) {
+      if (ln.startsWith('#EXTINF')) {
+        const after = ln.split(',').slice(1).join(',').trim();
+        const parts = after.split(/\s+-\s+/);
+        if (parts.length >= 2) rows.push([parts.slice(1).join(' - '), parts[0]]);
+        else if (after) rows.push([after, '']);
+      } else if (!ln.startsWith('#')) {
+        const parts = ln.split(/\s+-\s+/);
+        if (parts.length >= 2) rows.push([parts[0], parts.slice(1).join(' - ')]);
+        else rows.push([ln, '']);
+      }
+    }
+    return {
+      ok: rows.length > 0,
+      fileName,
+      format: ext,
+      headers: ['Judul', 'Artis'],
+      rows,
+      detectedMapping: { titleCol: 0, artistCol: 1, albumCol: -1, linkCol: -1 },
+    };
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const parsed = parseDroppedText(file.name, String(reader.result || ''));
+      if (!parsed.ok) {
+        showToast('File kosong atau format belum didukung.');
+        return;
+      }
+      setPreview(parsed);
+      setMapTitleCol(parsed.detectedMapping.titleCol);
+      setMapArtistCol(parsed.detectedMapping.artistCol);
+      setMapLinkCol(parsed.detectedMapping.linkCol);
+      setPlName(file.name.replace(/\.[^.]+$/, ''));
+      showToast(`File ${file.name} dibaca (${parsed.rows.length} baris).`);
+    };
+    reader.readAsText(file);
+  };
+
+  const handlePreviewLink = async () => {
+    const trimmed = url.trim();
+    if (!trimmed) return;
+    setPreviewingLink(true);
+    setStatusMsg(null);
+    try {
+      const res = await window.auva.importFromLink(trimmed);
+      if (res.ok && res.playlist) {
+        const songs = await window.auva.getPlaylistSongs(res.playlist.id);
+        await refreshLibrary();
+        openExternalPreview({
+          title: res.playlist.title,
+          sourceLabel: res.sourceLabel,
+          thumbnailUrl: res.playlist.thumbnailUrl || songs[0]?.thumbnailUrl || null,
+          tracks: songs.map((s) => ({ title: s.title, artist: s.artistNames, matched: s })),
+        });
+      } else {
+        setStatusMsg(res.error || 'Tautan tidak bisa dipratinjau.');
+      }
+    } finally {
+      setPreviewingLink(false);
+    }
+  };
 
   const handleLinkImport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,9 +195,21 @@ export function ImportPlaylistView() {
         <div className="panel-card">
           <h2 className="section-title">Dari file</h2>
           <p className="setting-desc">CSV (Exportify, TuneMyMusic, Soundiiz), M3U, M3U8, atau TXT.</p>
-          <div className="dropzone-glass" role="button" tabIndex={0} onClick={handlePickFile}>
+          <div
+            className="dropzone-glass"
+            style={draggingFile ? { borderColor: '#74c0f5', background: 'rgba(59, 149, 210, 0.16)' } : undefined}
+            role="button"
+            tabIndex={0}
+            onClick={handlePickFile}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDraggingFile(true);
+            }}
+            onDragLeave={() => setDraggingFile(false)}
+            onDrop={handleFileDrop}
+          >
             <IconImport size={30} />
-            <strong>Pilih file atau tarik file ke sini</strong>
+            <strong>{draggingFile ? 'Lepas file CSV/M3U/TXT di sini' : 'Pilih file atau tarik file ke sini'}</strong>
             <span className="setting-desc">Kolom judul, artis, dan tautan otomatis terdeteksi.</span>
           </div>
 
@@ -148,6 +257,9 @@ export function ImportPlaylistView() {
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://open.spotify.com/playlist/... atau music.youtube.com/..."
             />
+            <button type="button" className="btn-secondary" style={{ minHeight: 40 }} disabled={previewingLink || importing} onClick={handlePreviewLink}>
+              {previewingLink ? 'Memuat...' : 'Pratinjau'}
+            </button>
             <button type="submit" className="btn-primary" style={{ minHeight: 40 }} disabled={importing}>
               <IconLink size={15} /> {importing ? 'Membaca...' : 'Impor'}
             </button>
@@ -274,8 +386,11 @@ export function PerformanceView() {
    9. TEBAK LAGU 1 DETIK PAGE (a/gx, a/hx)
    ============================================================================ */
 export function GuessSongView() {
-  const { likedSongs, allSongs, stats, playSong, togglePlay, goBack, showToast } = useApp();
-  const [source, setSource] = useState<'all' | 'liked' | 'top'>('all');
+  const { likedSongs, allSongs, playlists, stats, playSong, togglePlay, goBack, showToast } = useApp();
+  const [source, setSource] = useState<'all' | 'liked' | 'top' | 'chart' | 'playlist'>('all');
+  const [selectedPlId, setSelectedPlId] = useState<string>('');
+  const [playlistSongs, setPlaylistSongs] = useState<Song[]>([]);
+  const [chartSongs, setChartSongs] = useState<Song[]>([]);
   const [scores, setScores] = useState<TebakScoreEntry[]>([]);
   const [playingGame, setPlayingGame] = useState(false);
   const [round, setRound] = useState(0);
@@ -286,28 +401,130 @@ export function GuessSongView() {
   const [feedback, setFeedback] = useState<'idle' | 'right' | 'wrong'>('idle');
   const [roundStartedAt, setRoundStartedAt] = useState(0);
   const [clipSec, setClipSec] = useState<1 | 3 | 10>(1);
+  const [challengeInput, setChallengeInput] = useState('');
+  const [challengeTargetScore, setChallengeTargetScore] = useState<number | null>(null);
+  const [challengeQueue, setChallengeQueue] = useState<Song[] | null>(null);
 
   useEffect(() => {
     window.auva.getTebakScores().then(setScores).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (source === 'playlist' && selectedPlId) {
+      window.auva.getPlaylistSongs(selectedPlId).then(setPlaylistSongs).catch(() => setPlaylistSongs([]));
+    }
+    if (source === 'chart' && chartSongs.length === 0) {
+      window.auva.searchMusic('top hits indonesia populer').then((r) => setChartSongs(r.songs ?? [])).catch(() => {});
+    }
+  }, [source, selectedPlId, chartSongs.length]);
 
   const pool: Song[] =
     source === 'liked'
       ? likedSongs
       : source === 'top'
         ? (stats?.topSongs ?? []).map((x) => x.song)
-        : Array.from(new Map([...likedSongs, ...allSongs].map((s) => [s.id, s])).values());
+        : source === 'chart'
+          ? chartSongs
+          : source === 'playlist'
+            ? playlistSongs
+            : Array.from(new Map([...likedSongs, ...allSongs].map((s) => [s.id, s])).values());
 
   const bestScore = scores.reduce((m, s) => Math.max(m, s.score), 0);
 
-  const setupRound = async (nextRound: number) => {
+  const replayClip = async () => {
+    if (!target) return;
+    await playSong(target);
+    window.setTimeout(() => togglePlay(), clipSec * 1000);
+  };
+
+  // Spacebar shortcut for "Dengar lagi" during active game (exact ref behavior!)
+  useEffect(() => {
+    if (!playingGame) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && (e.target as HTMLElement)?.tagName !== 'INPUT') {
+        e.preventDefault();
+        replayClip();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [playingGame, target, clipSec]);
+
+  const createFriendChallenge = async () => {
     if (pool.length < 4) {
+      showToast('Butuh minimal 4 lagu untuk membuat tantangan teman.');
+      return;
+    }
+    const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, 10);
+    const payload = {
+      v: 1,
+      clip: clipSec,
+      target: bestScore || 750,
+      ids: picked.map((s) => ({ id: s.id, t: s.title, a: s.artistNames })),
+    };
+    const code = `AUVA-${btoa(unescape(encodeURIComponent(JSON.stringify(payload))))}`;
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast('Kode Tantangan teman disalin! Kirim ke temanmu.');
+    } catch {
+      setChallengeInput(code);
+      showToast('Kode Tantangan teman siap disalin.');
+    }
+  };
+
+  const startFromChallengeCode = async () => {
+    const raw = challengeInput.trim();
+    if (!raw) return;
+    try {
+      const b64 = raw.replace(/^AUVA-/, '');
+      const parsed = JSON.parse(decodeURIComponent(escape(atob(b64)))) as {
+        clip?: 1 | 3 | 10;
+        target?: number;
+        ids?: Array<{ id: string; t: string; a: string }>;
+      };
+      if (!parsed.ids || parsed.ids.length < 4) throw new Error('invalid');
+      const byId = new Map(allSongs.map((s) => [s.id, s]));
+      const songs: Song[] = parsed.ids.map((item) =>
+        byId.get(item.id) || {
+          id: item.id,
+          title: item.t,
+          artistNames: item.a,
+          artistIds: '',
+          albumId: null,
+          albumTitle: null,
+          durationSec: 200,
+          thumbnailUrl: null,
+          explicit: false,
+          isVideo: false,
+          likedAt: null,
+          addedAt: null,
+          source: 'ytmusic',
+        }
+      );
+      if (parsed.clip) setClipSec(parsed.clip);
+      setChallengeTargetScore(parsed.target ?? 750);
+      setChallengeQueue(songs);
+      setScore(0);
+      setStreak(0);
+      setPlayingGame(true);
+      await setupRound(1, songs);
+    } catch {
+      showToast('Kode Tantangan teman tidak valid.');
+    }
+  };
+
+  const setupRound = async (nextRound: number, customList?: Song[] | null) => {
+    const activePool = customList && customList.length >= 4 ? customList : challengeQueue && challengeQueue.length >= 4 ? challengeQueue : pool;
+    if (activePool.length < 4) {
       showToast('Butuh minimal 4 lagu di koleksi kamu.');
       return;
     }
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
-    const ans = shuffled[0];
-    const opts = shuffled.slice(0, 4).sort(() => Math.random() - 0.5);
+    const ans =
+      customList || challengeQueue
+        ? activePool[(nextRound - 1) % activePool.length]
+        : [...activePool].sort(() => Math.random() - 0.5)[0];
+    const distractors = activePool.filter((s) => s.id !== ans.id).sort(() => Math.random() - 0.5).slice(0, 3);
+    const opts = [ans, ...distractors].sort(() => Math.random() - 0.5);
     setTarget(ans);
     setChoices(opts);
     setRound(nextRound);
@@ -371,12 +588,25 @@ export function GuessSongView() {
             <div>
               <div className="setting-desc" style={{ marginBottom: 8 }}>Sumber lagu</div>
               <div className="tab-bar">
-                {([['all', 'Semua'], ['top', 'Sering diputar'], ['liked', 'Disukai']] as const).map(([k, lbl]) => (
+                {([['all', 'Semua'], ['top', 'Sering diputar'], ['liked', 'Disukai'], ['chart', 'Tangga lagu'], ['playlist', 'Playlist']] as const).map(([k, lbl]) => (
                   <button key={k} type="button" className={`tab-btn${source === k ? ' active' : ''}`} onClick={() => setSource(k)}>
                     {lbl}
                   </button>
                 ))}
               </div>
+              {source === 'playlist' && (
+                <select
+                  className="select-input"
+                  style={{ marginTop: 10, width: '100%' }}
+                  value={selectedPlId}
+                  onChange={(e) => setSelectedPlId(e.target.value)}
+                >
+                  <option value="">Pilih playlist...</option>
+                  {playlists.map((pl) => (
+                    <option key={pl.id} value={pl.id}>{pl.title} ({pl.songCount} lagu)</option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div>
@@ -390,18 +620,39 @@ export function GuessSongView() {
               </div>
             </div>
 
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => {
-                setScore(0);
-                setStreak(0);
-                setPlayingGame(true);
-                setupRound(1);
-              }}
-            >
-              <IconPlay size={16} /> Mulai 10 ronde
-            </button>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setChallengeQueue(null);
+                  setChallengeTargetScore(null);
+                  setScore(0);
+                  setStreak(0);
+                  setPlayingGame(true);
+                  setupRound(1, null);
+                }}
+              >
+                <IconPlay size={16} /> Mulai 10 ronde
+              </button>
+              <button type="button" className="btn-secondary" onClick={createFriendChallenge}>
+                <IconLink size={14} /> Tantangan teman
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="text"
+                className="text-input"
+                style={{ flex: 1 }}
+                value={challengeInput}
+                onChange={(e) => setChallengeInput(e.target.value)}
+                placeholder="Tempel kode Tantangan teman (AUVA-...)"
+              />
+              <button type="button" className="btn-secondary" disabled={!challengeInput.trim()} onClick={startFromChallengeCode}>
+                Mainkan
+              </button>
+            </div>
           </div>
 
           <div className="panel-card">
@@ -428,17 +679,16 @@ export function GuessSongView() {
 
           <div style={{ textAlign: 'center', padding: '12px 0' }}>
             <h2 className="section-title" style={{ fontSize: 24 }}>Tebak judul lagunya</h2>
+            {challengeTargetScore != null && (
+              <div className="setting-desc" style={{ marginTop: 4 }}>Target Tantangan teman: {challengeTargetScore} poin</div>
+            )}
             <button
               type="button"
               className="btn-secondary"
               style={{ marginTop: 12 }}
-              onClick={async () => {
-                if (!target) return;
-                await playSong(target);
-                window.setTimeout(() => togglePlay(), clipSec * 1000);
-              }}
+              onClick={replayClip}
             >
-              <IconPlay size={14} /> Dengar lagi ({clipSec} dtk)
+              <IconPlay size={14} /> Dengar lagi ({clipSec} dtk · Spasi)
             </button>
           </div>
 

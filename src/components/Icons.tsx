@@ -29,61 +29,6 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   );
 }
 
-/** Realistic glowing 3D flame SVG matching Topbar pill & Kamu Streak card */
-export function FlameGraphic({ size = 20, lit = true, className }: { size?: number; lit?: boolean; className?: string }) {
-  const id = React.useId();
-  if (!lit) {
-    return (
-      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-        <path
-          d="M16.5 3.5c1.6 4.1 6.2 6.6 6.2 12.6a6.7 6.7 0 1 1-13.4 0c0-3.2 1.7-5.6 3.5-7.4.3 2.1 1.4 3.2 2.4 3.2 1.1 0 1.8-1.4 1.3-8.4Z"
-          stroke="currentColor"
-          strokeWidth="2.1"
-          strokeLinejoin="round"
-          opacity="0.72"
-        />
-      </svg>
-    );
-  }
-  return (
-    <svg width={size} height={size} viewBox="0 0 48 48" fill="none" className={className} aria-hidden="true">
-      <defs>
-        <radialGradient id={`${id}-glow`} cx="50%" cy="62%" r="50%">
-          <stop offset="0%" stopColor="#ff7a18" stopOpacity="0.58" />
-          <stop offset="100%" stopColor="#ff3b1f" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id={`${id}-outer`} x1="24" y1="4" x2="24" y2="44" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ff511c" />
-          <stop offset="52%" stopColor="#ff7b1b" />
-          <stop offset="100%" stopColor="#e62b1e" />
-        </linearGradient>
-        <linearGradient id={`${id}-mid`} x1="24" y1="15" x2="24" y2="42" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#ffd13b" />
-          <stop offset="65%" stopColor="#ff9a1f" />
-          <stop offset="100%" stopColor="#ff551c" />
-        </linearGradient>
-        <linearGradient id={`${id}-core`} x1="24" y1="24" x2="24" y2="41" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#fff9cc" />
-          <stop offset="100%" stopColor="#ffcf33" />
-        </linearGradient>
-      </defs>
-      <circle cx="24" cy="28" r="20" fill={`url(#${id}-glow)`} />
-      <path
-        d="M24.6 5.2c1.8 6.4 10.6 10.4 10.6 21.1 0 6.9-5.1 12.5-11.4 12.5S12.4 33.2 12.4 26.3c0-4.9 2.4-9.1 5.6-12.1.4 3.4 2.1 5.1 3.7 5.1 1.7 0 3.1-2.5 2.9-14.1Z"
-        fill={`url(#${id}-outer)`}
-      />
-      <path
-        d="M24.1 15.8c1.5 4.2 6.8 6.9 6.8 13.4 0 4.3-3.1 7.8-7.1 7.8s-7.1-3.5-7.1-7.8c0-3 1.4-5.5 3.4-7.4.3 2.1 1.3 3.2 2.3 3.2 1 0 1.8-1.6 1.7-9.2Z"
-        fill={`url(#${id}-mid)`}
-      />
-      <path
-        d="M23.8 25c1 2.2 3.7 3.8 3.7 7.1 0 2.4-1.7 4.3-3.8 4.3s-3.8-1.9-3.8-4.3c0-1.6.7-3 1.8-4 .2 1.1.7 1.7 1.2 1.7.6 0 1-.9.9-4.8Z"
-        fill={`url(#${id}-core)`}
-      />
-    </svg>
-  );
-}
-
 export const IconHome = ({ size, className, filled }: IconProps & { filled?: boolean }) => (
   <svg {...baseProps(size, className)} fill={filled ? 'currentColor' : 'none'}>
     <path d="M4 10.8 12 4.2l8 6.6V19a1.6 1.6 0 0 1-1.6 1.6H14.5V14.2h-5v6.4H5.6A1.6 1.6 0 0 1 4 19v-8.2Z" />

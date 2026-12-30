@@ -45,7 +45,13 @@ export type NavTab =
   | 'guess'
   | 'account'
   | 'artist'
-  | 'album';
+  | 'album'
+  | 'shelves'
+  | 'releases'
+  | 'charts'
+  | 'cache'
+  | 'collection_grid'
+  | 'external_preview';
 export type RightPanelMode = 'closed' | 'lyrics' | 'queue' | 'versions' | 'chords';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type VibeBucket = 'sad' | 'calm' | 'religious' | 'mid' | 'energetic' | 'dj_remix' | 'heavy';
@@ -432,6 +438,7 @@ export interface AppSettings {
   autoCheckUpdates?: boolean;
   autoDownloadLiked?: boolean;
   downloadCopyFormat?: 'm4a' | 'opus';
+  cacheMb?: number;
   closeToTray?: boolean;
   startWithWindows?: boolean;
   globalMediaKeys?: boolean;

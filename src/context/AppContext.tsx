@@ -15,6 +15,7 @@ import type {
   RepeatMode,
   RightPanelMode,
   RoutineRule,
+  ShelfItem,
   Song,
   SongMood,
   StatsSnapshot,
@@ -107,6 +108,25 @@ export interface LyricCardModalState {
   lines?: string[];
 }
 
+export interface CollectionGridTarget {
+  title: string;
+  songs?: Song[];
+  items?: ShelfItem[];
+}
+
+export interface ExternalPreviewTrack {
+  title: string;
+  artist: string;
+  matched: Song | null;
+}
+
+export interface ExternalPreviewTarget {
+  title: string;
+  sourceLabel: string;
+  thumbnailUrl?: string | null;
+  tracks: ExternalPreviewTrack[];
+}
+
 interface AppContextValue {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -123,6 +143,10 @@ interface AppContextValue {
   openArtist: (target: DetailArtistTarget) => void;
   activeAlbum: DetailAlbumTarget | null;
   openAlbum: (target: DetailAlbumTarget) => void;
+  collectionGridTarget: CollectionGridTarget | null;
+  openCollectionGrid: (target: CollectionGridTarget) => void;
+  externalPreviewTarget: ExternalPreviewTarget | null;
+  openExternalPreview: (target: ExternalPreviewTarget) => void;
   songContextMenu: SongContextMenuState | null;
   openSongMenu: (song: Song, e: React.MouseEvent) => void;
   closeSongMenu: () => void;
@@ -335,6 +359,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [activeArtist, setActiveArtist] = useState<DetailArtistTarget | null>(null);
   const [activeAlbum, setActiveAlbum] = useState<DetailAlbumTarget | null>(null);
+  const [collectionGridTarget, setCollectionGridTarget] = useState<CollectionGridTarget | null>(null);
+  const [externalPreviewTarget, setExternalPreviewTarget] = useState<ExternalPreviewTarget | null>(null);
   const [songContextMenu, setSongContextMenu] = useState<SongContextMenuState | null>(null);
   const [sleepModalOpen, setSleepModalOpen] = useState(false);
   const [lyricCardModal, setLyricCardModal] = useState<LyricCardModalState | null>(null);
@@ -357,7 +383,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return 'library';
       }
       if (['stats', 'streak', 'recap', 'guess', 'account'].includes(cur)) return 'you';
-      if (['downloads', 'local', 'history', 'import'].includes(cur)) return 'library';
+      if (['downloads', 'local', 'history', 'import', 'cache'].includes(cur)) return 'library';
+      if (['shelves', 'releases', 'charts', 'collection_grid'].includes(cur)) return prevTab === cur ? 'home' : prevTab;
+      if (cur === 'external_preview') return 'import';
       if (cur === 'performance' || cur === 'eq') return prevTab === cur ? 'settings' : prevTab;
       if (cur === 'artist' || cur === 'album') return prevTab === cur ? 'home' : prevTab;
       return prevTab === cur ? 'home' : prevTab;
@@ -377,6 +405,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const openAlbum = useCallback((target: DetailAlbumTarget) => {
     setActiveAlbum(target);
     setActiveTab('album');
+  }, [setActiveTab]);
+
+  const openCollectionGrid = useCallback((target: CollectionGridTarget) => {
+    setCollectionGridTarget(target);
+    setActiveTab('collection_grid');
+  }, [setActiveTab]);
+
+  const openExternalPreview = useCallback((target: ExternalPreviewTarget) => {
+    setExternalPreviewTarget(target);
+    setActiveTab('external_preview');
   }, [setActiveTab]);
 
   const openSongMenu = useCallback((song: Song, e: React.MouseEvent) => {
@@ -448,7 +486,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [syncingYt, setSyncingYt] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({
     status: 'idle',
-    currentVersion: '2.1.0',
+    currentVersion: '2.2.0',
     latestVersion: null,
     releaseNotes: null,
     progressPct: 0,
@@ -774,6 +812,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     root.dataset.water = settings.performanceTier === 'saver' ? 'off' : settings.glassWaterMode || (settings.glassWaterRipple === false ? 'off' : 'strong');
     root.dataset.boldText = settings.boldText ? 'true' : 'false';
     root.dataset.perf = settings.performanceTier || 'clear';
+    root.dataset.movingCover = settings.movingCover !== false && settings.performanceTier !== 'saver' ? 'true' : 'false';
     root.lang = settings.language;
     root.style.setProperty('--font-sans', `'${settings.fontFamily}', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Plus Jakarta Sans', system-ui, sans-serif`);
     root.style.setProperty('--glass-blur', `${settings.glassBlurPx ?? 26}px`);
@@ -796,6 +835,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     settings.glassBlurPx,
     settings.boldText,
     settings.performanceTier,
+    settings.movingCover,
     settings.fontFamily,
     settings.displayScale,
     settings.smoothMotion,
@@ -871,11 +911,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // Apply cached translation or auto-translate when enabled in Settings
+        // Apply cached translation or auto-translate when enabled or autoTranslateForeign detects foreign text
         const s = settingsRef.current;
+        const sampleText = rawLines.slice(0, 8).join(' ');
+        const hasNonLatin = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f\u0400-\u04ff\u0600-\u06ff]/.test(sampleText);
+        const looksEnglishForId =
+          s.translationTargetLang === 'id' &&
+          /\b(the|and|you|that|with|have|this|from|your|love|heart|night|when|know|feel)\b/i.test(sampleText) &&
+          !/\b(yang|dan|aku|kamu|tidak|untuk|dengan|dalam|hati|cinta|kita)\b/i.test(sampleText);
+        const shouldAutoTranslate =
+          s.translationEnabled || (Boolean(s.autoTranslateForeign) && (hasNonLatin || looksEnglishForId));
+
         if (rec.cachedTranslation && rec.cachedTranslation.length > 0 && rec.translationLang === s.translationTargetLang) {
           setTranslatedLines(rec.cachedTranslation);
-        } else if (s.translationEnabled && rawLines.length > 0) {
+        } else if (shouldAutoTranslate && rawLines.length > 0) {
           setTranslating(true);
           window.auva
             .translateLyrics(rawLines, {
@@ -2180,6 +2229,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         window.auva.getQueueState(),
       ]);
       setSettings(loaded);
+      if (loaded.startupPage && ['home', 'search', 'library', 'social'].includes(loaded.startupPage)) {
+        setActiveTabRaw(loaded.startupPage);
+      }
       setYtAccount(acct);
       setRoutines(rts);
       setIslandOpen(isOpen);
@@ -2266,6 +2318,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         openArtist,
         activeAlbum,
         openAlbum,
+        collectionGridTarget,
+        openCollectionGrid,
+        externalPreviewTarget,
+        openExternalPreview,
         songContextMenu,
         openSongMenu,
         closeSongMenu,

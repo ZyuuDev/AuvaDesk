@@ -18,6 +18,7 @@ import {
   IconTimer,
 } from './Icons';
 import { GuitarChordSvg } from './RightDrawer';
+import { StageEdgeCanvas } from './CanvasVisuals';
 
 const STAGE_STYLE_LABELS: Array<{ id: StageLyricStyle; idName: string; enName: string }> = [
   { id: 'stack3d', idName: 'Tumpuk 3D', enName: '3D Stack' },
@@ -352,15 +353,27 @@ export function StageOverlays() {
             setTilt({ rx: ny, ry: nx });
           }}
         >
-          {/* Dynamic Backdrop Layer */}
+          {/* Dynamic Backdrop Layer (honors settings.movingCover) */}
           {stageCfg.backdropMode === 'aurora' ? (
             <div className="stage-aurora-bg" aria-hidden="true" />
           ) : (
             currentSong.thumbnailUrl && (
-              <img className="expanded-backdrop-blur" style={{ opacity: 0.34 }} src={currentSong.thumbnailUrl} alt="" aria-hidden="true" />
+              <img
+                className={`expanded-backdrop-blur${settings.movingCover !== false ? ' screensaver-drift' : ''}`}
+                style={{ opacity: 0.34 }}
+                src={currentSong.thumbnailUrl}
+                alt=""
+                aria-hidden="true"
+              />
             )
           )}
           <div className="stage-darken-scrim" style={{ background: `rgba(6, 6, 10, ${stageCfg.darkenBg})` }} aria-hidden="true" />
+          {stageCfg.edgeGlow && (
+            <StageEdgeCanvas
+              active={isPlaying}
+              accentRgb={getComputedStyle(document.documentElement).getPropertyValue('--glow-rgb').trim() || '59, 149, 210'}
+            />
+          )}
 
           {/* Top Bar */}
           <div className="stage-topbar">

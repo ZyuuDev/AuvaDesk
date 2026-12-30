@@ -10,109 +10,7 @@ import { AUTOEQ_PRESETS, EQ_FREQUENCIES } from '@shared/autoeq';
 import { audioDsp, SOUND_STYLE_PRESETS, SPEAKER_PROFILES } from '../audio/dspEngine';
 import { useApp } from '../context/AppContext';
 import { IconBack, IconCheck } from '../components/Icons';
-
-/** Exact full-width acoustic waveform SVG curves matching ref_12_eq_real.png */
-function SoundStyleCurveSvg({ id, active }: { id: SoundStylePresetId; active: boolean }) {
-  const stroke = active ? '#111316' : '#eff1f5';
-  const muted = active ? 'rgba(17,19,22,0.34)' : 'rgba(239,241,245,0.34)';
-  return (
-    <svg viewBox="0 0 240 60" width="100%" height="52" fill="none" preserveAspectRatio="none" aria-hidden="true">
-      {id === 'asli' && (
-        <>
-          <line x1="0" y1="30" x2="240" y2="30" stroke={stroke} strokeWidth="2.2" />
-          <circle cx="120" cy="30" r="4.8" fill={stroke} />
-        </>
-      )}
-      {id === 'bass_tebal' && (
-        <path
-          d="M0 32 C 28 4, 62 4, 92 30 C 122 56, 154 56, 184 30 C 206 10, 224 10, 240 28"
-          stroke={stroke}
-          strokeWidth="3.6"
-          strokeLinecap="round"
-        />
-      )}
-      {id === 'jernih' && (
-        <>
-          <path
-            d="M0 44 L 84 44 C 102 44, 110 15, 120 15 C 130 15, 138 44, 156 44 L 240 44"
-            stroke={stroke}
-            strokeWidth="2.3"
-            strokeLinecap="round"
-          />
-          <circle cx="120" cy="11" r="3.4" fill={stroke} />
-        </>
-      )}
-      {id === 'lirih' && (
-        <>
-          <path
-            d="M0 38 Q 28 28, 56 38 T 112 38 T 168 38 T 224 36 L 240 35"
-            stroke={stroke}
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          <path
-            d="M214 11 A 9 9 0 1 0 225 23 A 7 7 0 1 1 214 11 Z"
-            stroke={stroke}
-            strokeWidth="1.9"
-            strokeLinejoin="round"
-          />
-        </>
-      )}
-      {id === 'konser' && (
-        <>
-          <line x1="0" y1="48" x2="240" y2="48" stroke={muted} strokeWidth="1.6" />
-          <path d="M98 48 A 22 22 0 0 1 142 48" stroke={stroke} strokeWidth="2.2" />
-          <path d="M80 48 A 40 40 0 0 1 160 48" stroke={stroke} strokeWidth="1.8" opacity="0.72" />
-          <path d="M60 48 A 60 60 0 0 1 180 48" stroke={stroke} strokeWidth="1.5" opacity="0.46" />
-          <path d="M40 48 A 80 80 0 0 1 200 48" stroke={stroke} strokeWidth="1.2" opacity="0.26" />
-        </>
-      )}
-      {id === 'keliling' && (
-        <>
-          <ellipse cx="120" cy="30" rx="76" ry="19" stroke={muted} strokeWidth="1.8" />
-          <circle cx="120" cy="30" r="6.2" fill={muted} />
-          <circle cx="176" cy="42" r="5" fill={stroke} />
-        </>
-      )}
-      {id === 'lofi' && (
-        <>
-          <path
-            d="M0 32 H16 V24 H30 V16 H48 V22 H62 V32 H76 V40 H94 V46 H112 V38 H128 V28 H144 V18 H162 V14 H178 V24 H194 V34 H210 V42 H226 V36 H240"
-            stroke={stroke}
-            strokeWidth="2.2"
-            strokeLinejoin="miter"
-          />
-          <rect x="38" y="10" width="3.5" height="3.5" fill={stroke} />
-          <rect x="102" y="48" width="3.5" height="3.5" fill={stroke} />
-          <rect x="168" y="8" width="3.5" height="3.5" fill={stroke} />
-        </>
-      )}
-      {id === 'slowed_reverb' && (
-        <>
-          <path d="M0 30 C 38 6, 76 6, 114 30 C 152 54, 192 52, 240 26" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
-          <path d="M16 32 C 54 10, 92 10, 130 32 C 166 54, 204 50, 240 28" stroke={muted} strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M32 34 C 70 14, 108 14, 146 34 C 180 52, 214 48, 240 31" stroke={muted} strokeWidth="1.4" strokeLinecap="round" opacity="0.58" />
-        </>
-      )}
-      {id === 'sped_up' && (
-        <path
-          d="M0 30 Q 16 8, 32 30 T 64 30 T 96 30 T 128 30 T 160 30 T 192 30 T 224 30 L 240 18"
-          stroke={stroke}
-          strokeWidth="2.3"
-          strokeLinecap="round"
-        />
-      )}
-      {id === 'nightcore' && (
-        <path
-          d="M0 30 Q 9 14, 18 30 T 36 30 T 54 30 T 72 30 T 90 30 T 108 30 T 126 30 T 144 30 T 162 30 T 180 30 T 198 30 T 216 30 T 234 30 L 240 22"
-          stroke={stroke}
-          strokeWidth="2.2"
-          strokeLinecap="round"
-        />
-      )}
-    </svg>
-  );
-}
+import { SoundWaveCanvas } from '../components/CanvasVisuals';
 
 export function EqView() {
   const {
@@ -133,6 +31,7 @@ export function EqView() {
   const [comparingDry, setComparingDry] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
   const [showAdvancedEq, setShowAdvancedEq] = useState(false);
+  const [hoveredStyle, setHoveredStyle] = useState<SoundStylePresetId | null>(null);
 
   const activeStyle: SoundStylePresetId = eq.soundStyle || 'asli';
   const activeSpeaker: SpeakerProfileId = eq.speakerProfile || 'none';
@@ -312,9 +211,11 @@ export function EqView() {
                 type="button"
                 className={`sound-wave-card${active ? ' active' : ''}`}
                 onClick={() => applySoundStyle(st.id)}
+                onMouseEnter={() => setHoveredStyle(st.id)}
+                onMouseLeave={() => setHoveredStyle((cur) => (cur === st.id ? null : cur))}
               >
                 <div className="sound-wave-svg-wrap">
-                  <SoundStyleCurveSvg id={st.id} active={active} />
+                  <SoundWaveCanvas id={st.id} active={active} hovered={hoveredStyle === st.id} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ minWidth: 0 }}>

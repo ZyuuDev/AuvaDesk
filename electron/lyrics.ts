@@ -1,6 +1,6 @@
 import type { LyricLine, LyricsRecord, LyricWord, RomanizeScripts, Song, TranslationProvider } from '../shared/types';
 
-const UA = 'AuvaDesk/2.1.0 (Desktop Music Studio)';
+const UA = 'AuvaDesk/2.2.0 (Desktop Music Studio)';
 
 export const ALL_LYRICS_PROVIDERS = [
   'BetterLyrics',

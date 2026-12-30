@@ -434,6 +434,9 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
           <button type="button" className="btn-circle-glass" onClick={() => setActiveTab('downloads')} title={isId ? 'Unduhan' : 'Downloads'}>
             <IconDownload size={18} />
           </button>
+          <button type="button" className="btn-secondary" style={{ minHeight: 38, padding: '0 13px', fontSize: 12.5 }} onClick={() => setActiveTab('cache')} title={isId ? 'Cache putar' : 'Playback cache'}>
+            Cache
+          </button>
           <button type="button" className="btn-circle-glass" onClick={() => setActiveTab('local')} title={isId ? 'Lagu di perangkat' : 'Local music'}>
             <IconFolder size={18} />
           </button>

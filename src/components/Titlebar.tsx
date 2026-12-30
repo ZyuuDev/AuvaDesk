@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { BrandMark, FlameGraphic, IconSearch } from './Icons';
+import { BrandMark, IconSearch } from './Icons';
+import { AnimatedFlameCanvas, tierIndexFromDays } from './CanvasVisuals';
 
 export function Titlebar() {
   const {
@@ -28,14 +29,18 @@ export function Titlebar() {
 
   // Match ref: "< Beranda" pill in topbar ONLY on drill-in detail pages (Playlist / Album / Artist detail),
   // never cluttering top-level pages (Beranda, Cari, Pustaka, Dengar Bersama, Kamu, Pengaturan, Suara)
+  // Match ref: "< Beranda" pill in topbar ONLY on drill-in detail pages without their own circle-back-btn
   const isDetailPage =
     (activeTab === 'library' && Boolean(selectedPlaylistId)) ||
     activeTab === 'artist' ||
-    activeTab === 'album';
+    activeTab === 'album' ||
+    activeTab === 'external_preview';
 
   const backLabel = activeTab === 'library' && selectedPlaylistId
     ? isId ? 'Pustaka' : 'Library'
-    : isId ? 'Beranda' : 'Home';
+    : activeTab === 'external_preview'
+      ? isId ? 'Impor' : 'Import'
+      : isId ? 'Beranda' : 'Home';
 
   return (
     <header className="floating-topbar">
@@ -82,7 +87,7 @@ export function Titlebar() {
           onClick={() => setActiveTab('streak')}
           title={isId ? `Streak ${streakCount} hari` : `${streakCount} day streak`}
         >
-          <FlameGraphic size={18} lit={streakCount > 0} />
+          <AnimatedFlameCanvas tier={tierIndexFromDays(streakCount)} lit={streakCount > 0} size={20} />
           <span>{streakCount}</span>
         </button>
 

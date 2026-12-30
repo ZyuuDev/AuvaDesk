@@ -111,9 +111,27 @@ select {
   opacity: 0.9;
 }
 
-:root[data-water='soft'] .liquid-glass:active,
-:root[data-water='strong'] .liquid-glass:active {
-  transform: scale(0.994);
+/* Liquid water press ripples are rendered via LiquidWaterCanvas (a/je ring0..ring2)
+   so fixed floating bars NEVER mutate transform or shift position on click! */
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes drawerSpringIn {
+  from { opacity: 0; transform: translateX(22px) scale(0.98); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes ambientCoverDrift {
+  0% { transform: scale(1.04) translate3d(-1.2%, -0.8%, 0); }
+  50% { transform: scale(1.1) translate3d(1.4%, 1%, 0); }
+  100% { transform: scale(1.04) translate3d(-1.2%, -0.8%, 0); }
+}
+
+:root[data-moving-cover='true'] .app-ambient-art,
+:root[data-moving-cover='true'] .app-mosaic-grid {
+  animation: ambientCoverDrift 24s ease-in-out infinite;
 }
 
 @keyframes waterSheen {
@@ -411,7 +429,7 @@ select {
   position: fixed;
   left: 16px;
   top: 50%;
-  transform: translateY(-50%);
+  translate: 0 -50%;
   z-index: 45;
   width: 58px;
   padding: 9px 7px;
@@ -419,7 +437,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transition: width 240ms var(--ease-snappy), padding 240ms var(--ease-snappy), background 200ms ease;
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1), padding 260ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease;
   overflow: hidden;
 }
 
@@ -523,26 +541,32 @@ select {
   display: flex;
   flex-direction: column;
   gap: 24px;
+  animation: pageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* ============================================================================
    FLOATING BOTTOM CENTER LIQUID GLASS PLAYER CAPSULE (ref_01..ref_13)
+   Centered via left/right/margin:auto (ZERO transform) so clicking buttons
+   can NEVER shift the bar horizontally!
    ============================================================================ */
 .floating-player-pill {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
   bottom: 18px;
-  transform: translateX(-50%);
   z-index: 50;
-  width: min(940px, calc(100vw - 150px));
+  width: min(920px, calc(100vw - 176px));
+  min-width: 0;
   height: 70px;
-  padding: 0 22px 0 12px;
+  padding: 0 18px 0 12px;
   border-radius: 999px;
   background: var(--player-glass);
   display: grid;
-  grid-template-columns: minmax(210px, 1fr) minmax(300px, 1.38fr) minmax(240px, 1.05fr);
+  grid-template-columns: minmax(145px, 1fr) minmax(215px, 1.32fr) minmax(185px, 1fr);
   align-items: center;
-  gap: 16px;
+  gap: 12px;
+  overflow: hidden;
 }
 
 .player-left {
@@ -802,6 +826,7 @@ select {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: drawerSpringIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-theme='light'] .right-drawer {
@@ -2645,6 +2670,13 @@ select {
     grid-template-columns: 1fr;
   }
   .sound-wave-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .floating-player-pill { width: calc(100vw - 110px); }
+  .floating-player-pill {
+    width: calc(100vw - 124px);
+    padding: 0 14px 0 10px;
+    gap: 8px;
+    grid-template-columns: minmax(120px, 1fr) minmax(195px, 1.25fr) minmax(155px, 0.95fr);
+  }
+  .volume-bar-wrap { width: 46px !important; }
+  .transport-row { gap: 8px; }
   .topbar-search-pill { width: 200px; }
 }
