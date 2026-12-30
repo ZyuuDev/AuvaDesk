@@ -235,18 +235,18 @@ export function SettingsView() {
   }, [activeSec, licenses.length, sysInfo]);
 
   const sections: Array<{ id: SecId; label: string }> = [
-    { id: 'look', label: isId ? '1. Tampilan' : '1. Appearance' },
-    { id: 'home', label: isId ? '2. Beranda' : '2. Home' },
-    { id: 'lyrics', label: isId ? '3. Lirik' : '3. Lyrics' },
-    { id: 'island', label: '4. Dynamic Island' },
-    { id: 'mini', label: isId ? '5. Pemutar Mini' : '5. Mini Player' },
-    { id: 'playback', label: isId ? '6. Pemutaran' : '6. Playback' },
-    { id: 'content', label: isId ? '7. Konten' : '7. Content' },
-    { id: 'privacy', label: isId ? '8. Privasi & Riwayat' : '8. Privacy & History' },
-    { id: 'windows', label: isId ? '9. Jendela & Windows' : '9. Window & Windows' },
-    { id: 'storage', label: isId ? '10. Penyimpanan' : '10. Storage' },
-    { id: 'backup', label: isId ? '11. Cadangan' : '11. Backup' },
-    { id: 'account', label: isId ? '12. Profil & Tentang' : '12. Profile & About' },
+    { id: 'look', label: isId ? 'Tampilan' : 'Appearance' },
+    { id: 'home', label: isId ? 'Beranda' : 'Home' },
+    { id: 'lyrics', label: isId ? 'Lirik' : 'Lyrics' },
+    { id: 'island', label: 'Dynamic Island' },
+    { id: 'mini', label: isId ? 'Pemutar mini' : 'Mini Player' },
+    { id: 'playback', label: isId ? 'Pemutaran' : 'Playback' },
+    { id: 'content', label: isId ? 'Konten' : 'Content' },
+    { id: 'privacy', label: isId ? 'Privasi dan riwayat' : 'Privacy & History' },
+    { id: 'windows', label: isId ? 'Jendela dan Windows' : 'Window & Windows' },
+    { id: 'storage', label: isId ? 'Penyimpanan' : 'Storage' },
+    { id: 'backup', label: isId ? 'Cadangan' : 'Backup' },
+    { id: 'account', label: isId ? 'Akun & Tentang' : 'Account & About' },
   ];
 
   const searchHits = useMemo(() => {
@@ -334,38 +334,10 @@ export function SettingsView() {
 
   return (
     <div className="stage-inner">
-      <div className="page-header">
-        <div>
-          <h1 className="display-title">{copy.settings.title}</h1>
-          <p className="page-subtitle">
-            {isId
-              ? '12 kategori pengaturan lengkap dengan pencarian cepat.'
-              : '12 complete configuration sections with instant search.'}
-          </p>
-        </div>
-        <div className="search-bar-wrap" style={{ minWidth: 280 }}>
-          <IconSearch size={16} />
-          <input
-            type="text"
-            className="search-input"
-            style={{ fontSize: 13.5, minHeight: 30 }}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={isId ? 'Cari di pengaturan...' : 'Search settings...'}
-            aria-label={isId ? 'Cari di pengaturan' : 'Search settings'}
-          />
-          {searchQuery && (
-            <button type="button" className="btn-ghost" style={{ minHeight: 26 }} onClick={() => setSearchQuery('')}>
-              &times;
-            </button>
-          )}
-        </div>
-      </div>
-
       {/* Global Search-in-Settings Quick Results */}
       {searchQuery.trim() && (
         <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent-text)' }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#74c0f5' }}>
             {isId ? `Hasil pencarian (${searchHits.length})` : `Matching settings (${searchHits.length})`}
           </div>
           {searchHits.length === 0 ? (
@@ -394,17 +366,49 @@ export function SettingsView() {
       )}
 
       <div className="settings-grid">
-        <nav className="settings-nav" aria-label="Settings sections">
+        <nav className="settings-nav-card settings-nav" aria-label="Settings sections">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 6px 10px' }}>
+            <button type="button" className="circle-glass-btn" style={{ width: 32, height: 32 }} onClick={() => setActiveTab('home')} aria-label="Back">
+              &lsaquo;
+            </button>
+            <strong style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 800 }}>
+              {copy.settings.title}
+            </strong>
+          </div>
+
+          <div className="search-bar-wrap" style={{ marginBottom: 8 }}>
+            <IconSearch size={14} />
+            <input
+              type="text"
+              className="search-input"
+              style={{ fontSize: 13, minHeight: 28 }}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={isId ? 'Cari di pengaturan' : 'Search settings'}
+              aria-label={isId ? 'Cari di pengaturan' : 'Search settings'}
+            />
+          </div>
+
           {sections.map((s) => (
             <button
               key={s.id}
               type="button"
-              className={`nav-item${activeSec === s.id ? ' active' : ''}`}
+              className={`settings-nav-item${activeSec === s.id ? ' active' : ''}`}
               onClick={() => setSettingsSection(s.id)}
             >
-              {s.label}
+              <span>{s.label}</span>
             </button>
           ))}
+
+          <div style={{ height: 1, background: 'rgba(255,255,255,0.08)', margin: '6px 8px' }} />
+          <button type="button" className="settings-nav-item" onClick={() => setActiveTab('eq')}>
+            <span>{isId ? 'Suara' : 'Sound'}</span>
+            <span>&rsaquo;</span>
+          </button>
+          <button type="button" className="settings-nav-item" onClick={() => setActiveTab('library')}>
+            <span>{isId ? 'Impor playlist' : 'Import playlist'}</span>
+            <span>&rsaquo;</span>
+          </button>
         </nav>
 
         <div className="panel-card">

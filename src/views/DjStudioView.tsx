@@ -1,116 +1,87 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { Song, StemMode } from '@shared/types';
-import {
-  djEngine,
-  trimAudioStreamToWavBase64,
-  type AutoDjTransition,
-  type DjFxId,
-} from '../audio/djEngine';
+import type { Song } from '@shared/types';
+import { djEngine, trimAudioStreamToWavBase64, type AutoDjTransition, type DjFxId } from '../audio/djEngine';
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
-import { IconPause, IconPlay } from '../components/Icons';
+import { IconDownload, IconNote, IconPause, IconPlay, IconPrev } from '../components/Icons';
+import { StudioView } from './StudioView';
 
-interface DeckUiState {
-  song: Song | null;
-  loading: boolean;
-  playing: boolean;
-  currentTime: number;
-  duration: number;
-  rate: number;
-  keyLock: boolean;
-  bpm: number;
-  lowDb: number;
-  midDb: number;
-  highDb: number;
-  stem: StemMode;
-  hotCues: Array<number | null>;
-  loopStart: number | null;
-  loopEnd: number | null;
-  loopBeats: number | null;
+type StudioModeTab = 'single' | 'dual' | 'video' | 'trimmer';
+
+interface FxPadSpec {
+  key: string;
+  id: DjFxId;
+  name: string;
+  sub: string;
+  color: string;
+  fillPct: number;
 }
 
-interface FxTimelineEvent {
-  atMs: number;
-  fx: DjFxId;
-  active: boolean;
-}
-
-const INITIAL_DECK: DeckUiState = {
-  song: null,
-  loading: false,
-  playing: false,
-  currentTime: 0,
-  duration: 0,
-  rate: 1.0,
-  keyLock: true,
-  bpm: 120,
-  lowDb: 0,
-  midDb: 0,
-  highDb: 0,
-  stem: 'full',
-  hotCues: [null, null, null, null],
-  loopStart: null,
-  loopEnd: null,
-  loopBeats: null,
-};
-
-const DJ_FX_PADS: Array<{ id: DjFxId; idName: string; enName: string }> = [
-  { id: 'hpf', idName: 'High Pass', enName: 'High Pass' },
-  { id: 'lpf', idName: 'Low Pass', enName: 'Low Pass' },
-  { id: 'echo', idName: 'Echo', enName: 'Echo' },
-  { id: 'reverb', idName: 'Gema', enName: 'Reverb' },
-  { id: 'phaser', idName: 'Pusar', enName: 'Phaser' },
-  { id: 'gate', idName: 'Cacah', enName: 'Gate Chop' },
-  { id: 'riser', idName: 'Naik', enName: 'Riser' },
-  { id: 'high_boost', idName: 'Tinggi', enName: 'High +' },
-  { id: 'mid_boost', idName: 'Tengah', enName: 'Mid +' },
-  { id: 'bass_boost', idName: 'Bass', enName: 'Bass +' },
-  { id: 'vocal_boost', idName: 'Vokal', enName: 'Vocal +' },
-];
-
-const AUTO_DJ_TRANSITIONS: Array<{ id: AutoDjTransition; idName: string; enName: string }> = [
-  { id: 'auto', idName: 'Otomatis', enName: 'Auto' },
-  { id: 'smooth', idName: 'Halus', enName: 'Smooth' },
-  { id: 'sweep', idName: 'Sapu', enName: 'Filter Sweep' },
-  { id: 'echo', idName: 'Echo', enName: 'Echo Out' },
-  { id: 'roll', idName: 'Gulung', enName: 'Beat Roll' },
-  { id: 'brake', idName: 'Rem', enName: 'Vinyl Brake' },
-  { id: 'cut', idName: 'Potong', enName: 'Hard Cut' },
+const HARDWARE_FX_PADS: FxPadSpec[] = [
+  { key: 'Q', id: 'echo', name: 'Echo', sub: '3/4', color: '#3b95d2', fillPct: 68 },
+  { key: 'W', id: 'echo', name: 'Echo out', sub: '1/2', color: '#58b4e8', fillPct: 54 },
+  { key: 'E', id: 'reverb', name: 'Reverb', sub: '5 dtk', color: '#60a5fa', fillPct: 62 },
+  { key: 'R', id: 'phaser', name: 'Flanger', sub: '4', color: '#c084fc', fillPct: 58 },
+  { key: 'T', id: 'phaser', name: 'Phaser', sub: '2', color: '#a78bfa', fillPct: 48 },
+  { key: 'Y', id: 'gate', name: 'Stutter', sub: '1/4', color: '#f59e0b', fillPct: 55 },
+  { key: 'A', id: 'gate', name: 'Gate', sub: '1/4', color: '#fb923c', fillPct: 60 },
+  { key: 'S', id: 'lpf', name: 'Tape stop', sub: '1', color: '#f87171', fillPct: 46 },
+  { key: 'D', id: 'hpf', name: 'Reverse', sub: '1', color: '#ef4444', fillPct: 42 },
+  { key: 'F', id: 'bass_boost', name: 'Half-time', sub: '4', color: '#fbbf24', fillPct: 50 },
+  { key: 'G', id: 'vocal_boost', name: 'Radio', sub: 'Normal', color: '#6ee7b7', fillPct: 52 },
+  { key: 'H', id: 'high_boost', name: 'Bitcrush', sub: '11 kHz', color: '#4ade80', fillPct: 64 },
 ];
 
 export function DjStudioView() {
-  const { settings, currentSong, likedSongs, allSongs, queue, isPlaying, togglePlay, showToast } = useApp();
+  const {
+    settings,
+    currentSong,
+    likedSongs,
+    allSongs,
+    queue,
+    isPlaying,
+    togglePlay,
+    setActiveTab,
+    showToast,
+  } = useApp();
   const isId = settings.language === 'id';
 
-  const [subTab, setSubTab] = useState<'mixer' | 'trimmer'>('mixer');
-  const [deckA, setDeckA] = useState<DeckUiState>(INITIAL_DECK);
-  const [deckB, setDeckB] = useState<DeckUiState>(INITIAL_DECK);
+  const [modeTab, setModeTab] = useState<StudioModeTab>('single');
+  const [showIntro, setShowIntro] = useState(true);
+
+  const [deckSong, setDeckSong] = useState<Song | null>(currentSong);
+  const [deckBSong, setDeckBSong] = useState<Song | null>(null);
+  const [deckPlaying, setDeckPlaying] = useState(false);
+  const [deckBPlaying, setDeckBPlaying] = useState(false);
+  const [deckTime, setDeckTime] = useState(0);
+  const [deckDur, setDeckDur] = useState(currentSong?.durationSec || 0);
+  const [bpm, setBpm] = useState(120);
+  const [loopBeats, setLoopBeats] = useState(4);
+  const [loopActive, setLoopActive] = useState(false);
+  const [keyLock, setKeyLock] = useState(true);
+  const [pitchSemi, setPitchSemi] = useState(0);
+  const [tempoRate, setTempoRate] = useState(1.0);
+  const [filterKnob, setFilterKnob] = useState(0); // -100 LPF .. 0 .. +100 HPF
+  const [highDb, setHighDb] = useState(0);
+  const [midDb, setMidDb] = useState(0);
+  const [lowDb, setLowDb] = useState(0);
+  const [gainDb, setGainDb] = useState(0);
   const [crossfade, setCrossfade] = useState(0.5);
-  const [activeFx, setActiveFx] = useState<Set<DjFxId>>(new Set());
   const [autoTransition, setAutoTransition] = useState<AutoDjTransition>('smooth');
-  const [autoMixing, setAutoMixing] = useState(false);
+
+  const [activePads, setActivePads] = useState<Set<string>>(new Set());
+  const [fxEvents, setFxEvents] = useState<Array<{ key: string; name: string; color: string; pct: number }>>([]);
+  const [undoStack, setUndoStack] = useState<Array<typeof fxEvents>>([]);
+  const [redoStack, setRedoStack] = useState<Array<typeof fxEvents>>([]);
   const [recordingMix, setRecordingMix] = useState(false);
 
-  // FX Timeline Undo/Redo History
-  const [fxHistory, setFxHistory] = useState<FxTimelineEvent[]>([]);
-  const [fxUndoStack, setFxUndoStack] = useState<FxTimelineEvent[][]>([]);
-  const [fxRedoStack, setFxRedoStack] = useState<FxTimelineEvent[][]>([]);
-
-  // Audio Trimmer State
-  const [trimSongId, setTrimSongId] = useState<string>(currentSong?.id || '');
+  // Trimmer state
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(30);
   const [trimMode, setTrimMode] = useState<'full' | 'vocal' | 'music' | 'mute_middle'>('full');
-  const [trimFadeIn, setTrimFadeIn] = useState(true);
-  const [trimFadeOut, setTrimFadeOut] = useState(true);
   const [trimBusy, setTrimBusy] = useState(false);
 
-  const waveARef = useRef<HTMLCanvasElement | null>(null);
-  const waveBRef = useRef<HTMLCanvasElement | null>(null);
-  const deckARef = useRef(deckA);
-  deckARef.current = deckA;
-  const deckBRef = useRef(deckB);
-  deckBRef.current = deckB;
+  const laneWaveRef = useRef<HTMLCanvasElement | null>(null);
 
   const songPool = useMemo(() => {
     const map = new Map<string, Song>();
@@ -125,292 +96,179 @@ export function DjStudioView() {
   }, [currentSong, queue, likedSongs, allSongs]);
 
   useEffect(() => {
-    if (!trimSongId && songPool[0]) setTrimSongId(songPool[0].id);
-  }, [songPool, trimSongId]);
+    const t = window.setTimeout(() => setShowIntro(false), 1250);
+    return () => window.clearTimeout(t);
+  }, []);
 
-  // Waveform animation & loop monitor
+  // Load current song onto Deck A automatically when Studio opens
+  const loadDeck = async (which: 'A' | 'B', song: Song) => {
+    if (which === 'A') setDeckSong(song);
+    else setDeckBSong(song);
+    try {
+      const info = await window.auva.resolveStream(song.id, settings.audioQuality);
+      if (info.error || !info.url) return;
+      const deck = djEngine.getDeck(which);
+      deck.audio.src = info.url;
+      deck.audio.load();
+      const mood = await window.auva.getSongMood(song.id).catch(() => null);
+      if (which === 'A') {
+        setDeckDur(info.durationSec ?? song.durationSec ?? 0);
+        if (mood?.bpm) setBpm(mood.bpm);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    const seed = currentSong || songPool[0];
+    if (seed && !djEngine.getDeck('A').audio.src) {
+      loadDeck('A', seed);
+    }
+  }, [currentSong?.id]);
+
+  // Animate DAW Waveform Lane + sync playback time
   useEffect(() => {
     let raf = 0;
-    const drawWave = (canvas: HTMLCanvasElement | null, which: 'A' | 'B', state: DeckUiState) => {
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const w = canvas.width;
-      const h = canvas.height;
-      ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = '#0d0d12';
-      ctx.fillRect(0, 0, w, h);
-
-      const bins = djEngine.getDeckWaveform(which);
-      const accent = which === 'A' ? '#d97736' : '#38bdf8';
-
-      // Draw progress bar & loop region
-      if (state.duration > 0) {
-        const progX = (state.currentTime / state.duration) * w;
-        ctx.fillStyle = `${accent}26`;
-        ctx.fillRect(0, 0, progX, h);
-
-        if (state.loopStart !== null && state.loopEnd !== null) {
-          const lx = (state.loopStart / state.duration) * w;
-          const lw = ((state.loopEnd - state.loopStart) / state.duration) * w;
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
-          ctx.fillRect(lx, 0, lw, h);
-        }
-
-        // Hot cues markers
-        state.hotCues.forEach((cue, i) => {
-          if (cue === null) return;
-          const cx = (cue / state.duration) * w;
-          ctx.fillStyle = ['#f59e0b', '#ec4899', '#22c55e', '#8b5cf6'][i];
-          ctx.fillRect(cx, 0, 2, h);
-        });
-      }
-
-      // Live bars
-      const count = 48;
-      const bw = w / count;
-      for (let i = 0; i < count; i++) {
-        const v = state.playing ? bins[i % bins.length] / 255 : 0.14 + 0.18 * Math.abs(Math.sin(i * 0.55));
-        const bh = Math.max(4, v * (h - 14));
-        ctx.fillStyle = accent;
-        ctx.globalAlpha = state.playing ? 0.9 : 0.45;
-        ctx.fillRect(i * bw + 1, (h - bh) / 2, Math.max(2, bw - 2), bh);
-      }
-      ctx.globalAlpha = 1;
-    };
-
     const tick = () => {
       const a = djEngine.getDeck('A').audio;
       const b = djEngine.getDeck('B').audio;
+      setDeckTime(a.currentTime || 0);
+      if (Number.isFinite(a.duration) && a.duration > 0) setDeckDur(a.duration);
+      setDeckPlaying(!a.paused);
+      setDeckBPlaying(!b.paused);
 
-      // Enforce active beat loops
-      if (deckARef.current.loopStart !== null && deckARef.current.loopEnd !== null && a.currentTime >= deckARef.current.loopEnd) {
-        a.currentTime = deckARef.current.loopStart;
+      const canvas = laneWaveRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.clearRect(0, 0, w, h);
+          const bins = djEngine.getDeckWaveform('A');
+          const bars = 96;
+          const bw = w / bars;
+          const progRatio = deckDur > 0 ? Math.min(1, (a.currentTime || 0) / deckDur) : 0;
+          for (let i = 0; i < bars; i++) {
+            const amp = !a.paused ? Math.max(0.14, bins[i % bins.length] / 255) : 0.16 + 0.24 * Math.abs(Math.sin(i * 0.42));
+            const bh = amp * (h - 16);
+            ctx.fillStyle = i / bars <= progRatio ? '#eff1f5' : 'rgba(255,255,255,0.22)';
+            ctx.fillRect(i * bw + 1, (h - bh) / 2, Math.max(2, bw - 2), bh);
+          }
+          // Playhead vertical line
+          ctx.fillStyle = '#3b95d2';
+          ctx.fillRect(progRatio * w, 0, 2, h);
+        }
       }
-      if (deckBRef.current.loopStart !== null && deckBRef.current.loopEnd !== null && b.currentTime >= deckBRef.current.loopEnd) {
-        b.currentTime = deckBRef.current.loopStart;
-      }
-
-      setDeckA((prev) =>
-        Math.abs(prev.currentTime - (a.currentTime || 0)) > 0.15 || prev.playing !== !a.paused
-          ? { ...prev, currentTime: a.currentTime || 0, duration: Number.isFinite(a.duration) ? a.duration : prev.duration, playing: !a.paused }
-          : prev
-      );
-      setDeckB((prev) =>
-        Math.abs(prev.currentTime - (b.currentTime || 0)) > 0.15 || prev.playing !== !b.paused
-          ? { ...prev, currentTime: b.currentTime || 0, duration: Number.isFinite(b.duration) ? b.duration : prev.duration, playing: !b.paused }
-          : prev
-      );
-
-      drawWave(waveARef.current, 'A', deckARef.current);
-      drawWave(waveBRef.current, 'B', deckBRef.current);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [deckDur]);
 
-  // Keyboard Ctrl+Z / Ctrl+Y for FX timeline
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && fxUndoStack.length > 0) {
-        e.preventDefault();
-        const prev = fxUndoStack[fxUndoStack.length - 1];
-        setFxRedoStack((r) => [...r, fxHistory]);
-        setFxHistory(prev);
-        setFxUndoStack((u) => u.slice(0, -1));
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && fxRedoStack.length > 0) {
-        e.preventDefault();
-        const next = fxRedoStack[fxRedoStack.length - 1];
-        setFxUndoStack((u) => [...u, fxHistory]);
-        setFxHistory(next);
-        setFxRedoStack((r) => r.slice(0, -1));
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [fxHistory, fxUndoStack, fxRedoStack]);
-
-  const loadSongToDeck = async (which: 'A' | 'B', song: Song) => {
-    const setter = which === 'A' ? setDeckA : setDeckB;
-    setter((prev) => ({ ...prev, song, loading: true, hotCues: [null, null, null, null], loopStart: null, loopEnd: null, loopBeats: null }));
-    try {
-      const info = await window.auva.resolveStream(song.id, settings.audioQuality);
-      if (info.error || !info.url) {
-        showToast(info.error || 'Gagal memuat lagu ke Deck.');
-        setter((prev) => ({ ...prev, loading: false }));
-        return;
-      }
-      const deck = djEngine.getDeck(which);
-      deck.audio.src = info.url;
-      deck.audio.load();
-      deck.audio.playbackRate = 1.0;
-      const mood = await window.auva.getSongMood(song.id).catch(() => null);
-      setter((prev) => ({
-        ...prev,
-        loading: false,
-        duration: info.durationSec ?? song.durationSec ?? 0,
-        bpm: mood?.bpm ?? 120,
-        rate: 1.0,
-      }));
-      showToast(isId ? `Deck ${which} siap: ${song.title}` : `Deck ${which} loaded: ${song.title}`);
-    } catch {
-      setter((prev) => ({ ...prev, loading: false }));
-    }
+  const syncFxToEngine = (padKeys: Set<string>) => {
+    const fxIds = new Set<DjFxId>();
+    HARDWARE_FX_PADS.forEach((p) => {
+      if (padKeys.has(p.key)) fxIds.add(p.id);
+    });
+    if (filterKnob > 18) fxIds.add('hpf');
+    if (filterKnob < -18) fxIds.add('lpf');
+    djEngine.applyFxSet(fxIds);
   };
 
-  const toggleDeckPlay = async (which: 'A' | 'B') => {
-    if (isPlaying) togglePlay().catch(() => {});
-    await djEngine.resume();
-    const deck = djEngine.getDeck(which);
-    if (!deck.audio.src) {
-      showToast(isId ? `Pilih lagu untuk Deck ${which} dulu.` : `Load a song onto Deck ${which} first.`);
-      return;
-    }
-    if (deck.audio.paused) {
-      await deck.audio.play().catch(() => {});
-    } else {
-      deck.audio.pause();
-    }
-  };
-
-  const setDeckRate = (which: 'A' | 'B', rate: number) => {
-    const clamped = Math.max(0.5, Math.min(1.8, rate));
-    const deck = djEngine.getDeck(which);
-    const state = which === 'A' ? deckA : deckB;
-    deck.audio.playbackRate = clamped;
-    (deck.audio as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = state.keyLock;
-    (which === 'A' ? setDeckA : setDeckB)((p) => ({ ...p, rate: clamped }));
-  };
-
-  const syncBpm = (target: 'A' | 'B') => {
-    const src = target === 'A' ? deckB : deckA;
-    const dst = target === 'A' ? deckA : deckB;
-    const effSrcBpm = src.bpm * src.rate;
-    const neededRate = effSrcBpm / Math.max(60, dst.bpm);
-    setDeckRate(target, neededRate);
-    showToast(isId ? `BPM Deck ${target} diselaraskan ke ${Math.round(effSrcBpm)} BPM.` : `Deck ${target} synced to ${Math.round(effSrcBpm)} BPM.`);
-  };
-
-  const triggerBrake = (which: 'A' | 'B') => {
-    const deck = djEngine.getDeck(which);
-    let r = deck.audio.playbackRate;
-    const step = window.setInterval(() => {
-      r = Math.max(0.08, r - 0.14);
-      deck.audio.playbackRate = r;
-      if (r <= 0.1) {
-        window.clearInterval(step);
-        deck.audio.pause();
-        deck.audio.playbackRate = 1;
-        (which === 'A' ? setDeckA : setDeckB)((p) => ({ ...p, rate: 1 }));
-      }
-    }, 55);
-  };
-
-  const toggleBeatLoop = (which: 'A' | 'B', beats: number | null) => {
-    const state = which === 'A' ? deckA : deckB;
-    const setter = which === 'A' ? setDeckA : setDeckB;
-    if (beats === null) {
-      setter((p) => ({ ...p, loopStart: null, loopEnd: null, loopBeats: null }));
-      return;
-    }
-    const secPerBeat = 60 / Math.max(60, state.bpm * state.rate);
-    const start = state.currentTime;
-    const end = Math.min(state.duration || start + 8, start + secPerBeat * beats);
-    setter((p) => ({ ...p, loopStart: start, loopEnd: end, loopBeats: beats }));
-  };
-
-  const toggleFxPad = (fx: DjFxId) => {
-    setActiveFx((prev) => {
+  const togglePad = (pad: FxPadSpec) => {
+    setActivePads((prev) => {
       const next = new Set(prev);
-      const turningOn = !next.has(fx);
-      if (turningOn) next.add(fx);
-      else next.delete(fx);
-      djEngine.applyFxSet(next);
-      setFxUndoStack((u) => [...u.slice(-15), fxHistory]);
-      setFxRedoStack([]);
-      setFxHistory((h) => [...h, { atMs: Date.now(), fx, active: turningOn }]);
+      const turningOn = !next.has(pad.key);
+      if (turningOn) next.add(pad.key);
+      else next.delete(pad.key);
+      syncFxToEngine(next);
+      if (turningOn) {
+        setUndoStack((u) => [...u.slice(-15), fxEvents]);
+        setRedoStack([]);
+        const pct = deckDur > 0 ? Math.min(95, (deckTime / deckDur) * 100) : Math.min(90, fxEvents.length * 10 + 8);
+        setFxEvents((ev) => [...ev, { key: pad.key, name: pad.name, color: pad.color, pct }]);
+      }
       return next;
     });
   };
 
-  const runAutoDjMix = async () => {
-    if (autoMixing) return;
-    await djEngine.resume();
-    const targetVal = crossfade < 0.5 ? 1 : 0;
-    const targetDeck: 'A' | 'B' = targetVal === 1 ? 'B' : 'A';
-    const srcDeck: 'A' | 'B' = targetVal === 1 ? 'A' : 'B';
-
-    const dstAudio = djEngine.getDeck(targetDeck).audio;
-    if (!dstAudio.src) {
-      showToast(isId ? `Muat lagu ke Deck ${targetDeck} dulu untuk Auto DJ.` : `Load a track onto Deck ${targetDeck} first.`);
-      return;
-    }
-    setAutoMixing(true);
-    if (dstAudio.paused) await dstAudio.play().catch(() => {});
-
-    if (autoTransition === 'cut') {
-      setCrossfade(targetVal);
-      djEngine.setCrossfader(targetVal);
-      setAutoMixing(false);
-      return;
-    }
-
-    if (autoTransition === 'sweep') djEngine.applyFxSet(new Set(['hpf']));
-    if (autoTransition === 'echo') djEngine.applyFxSet(new Set(['echo']));
-    if (autoTransition === 'roll') toggleBeatLoop(srcDeck, 0.5);
-    if (autoTransition === 'brake') triggerBrake(srcDeck);
-
-    const startVal = crossfade;
-    const durationMs = autoTransition === 'brake' ? 1200 : 3200;
-    const startTs = performance.now();
-    const step = (now: number) => {
-      const t = Math.min(1, (now - startTs) / durationMs);
-      const cur = startVal + (targetVal - startVal) * t;
-      setCrossfade(cur);
-      djEngine.setCrossfader(cur);
-      if (t < 1) {
-        requestAnimationFrame(step);
-      } else {
-        djEngine.applyFxSet(activeFx);
-        toggleBeatLoop(srcDeck, null);
-        setAutoMixing(false);
-        showToast(isId ? `Transisi Auto DJ (${autoTransition}) selesai ke Deck ${targetDeck}.` : `Auto DJ transition complete.`);
+  // Keyboard shortcuts Q..Y / A..H for 12 hardware FX pads + Ctrl+Z/Y undo/redo
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undoStack.length > 0) {
+        e.preventDefault();
+        const prev = undoStack[undoStack.length - 1];
+        setRedoStack((r) => [...r, fxEvents]);
+        setFxEvents(prev);
+        setUndoStack((u) => u.slice(0, -1));
+        return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && redoStack.length > 0) {
+        e.preventDefault();
+        const next = redoStack[redoStack.length - 1];
+        setUndoStack((u) => [...u, fxEvents]);
+        setFxEvents(next);
+        setRedoStack((r) => r.slice(0, -1));
+        return;
+      }
+      const k = e.key.toUpperCase();
+      const pad = HARDWARE_FX_PADS.find((p) => p.key === k);
+      if (pad && !e.repeat) togglePad(pad);
     };
-    requestAnimationFrame(step);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undoStack, redoStack, fxEvents, deckTime, deckDur]);
+
+  const togglePlayDeck = async (which: 'A' | 'B') => {
+    if (isPlaying) togglePlay().catch(() => {});
+    await djEngine.resume();
+    const deck = djEngine.getDeck(which);
+    if (!deck.audio.src) {
+      if (songPool[0]) await loadDeck(which, songPool[0]);
+      else return;
+    }
+    if (deck.audio.paused) await deck.audio.play().catch(() => {});
+    else deck.audio.pause();
   };
 
-  const toggleRecordMix = async () => {
+  const applyTempo = (rate: number) => {
+    const r = Math.max(0.5, Math.min(1.8, rate));
+    setTempoRate(r);
+    const a = djEngine.getDeck('A').audio;
+    a.playbackRate = r;
+    (a as HTMLAudioElement & { preservesPitch?: boolean }).preservesPitch = keyLock;
+  };
+
+  const toggleRecordWav = async () => {
     if (!recordingMix) {
       await djEngine.resume();
       djEngine.startRecording();
       setRecordingMix(true);
-      showToast(isId ? 'Merekam live mix DJ...' : 'Recording DJ live mix...');
+      showToast(isId ? 'Merekam sesi Studio...' : 'Recording Studio mix...');
     } else {
       setRecordingMix(false);
-      const wavB64 = djEngine.stopRecordingAndExportWav();
-      if (!wavB64) {
-        showToast(isId ? 'Tidak ada audio terekam.' : 'No audio recorded.');
+      const b64 = djEngine.stopRecordingAndExportWav();
+      if (!b64) {
+        showToast(isId ? 'Belum ada audio terekam.' : 'No audio captured.');
         return;
       }
-      const res = await window.auva.saveExportFile({
-        defaultName: `AuvaDesk-DJMix-${Date.now()}.wav`,
-        dataBase64: wavB64,
+      const saved = await window.auva.saveExportFile({
+        defaultName: `AuvaDesk-Studio-${Date.now()}.wav`,
+        dataBase64: b64,
         kind: 'wav',
       });
-      if (res.ok) showToast(isId ? `Mix DJ (.WAV) disimpan di ${res.path}` : `DJ Mix saved to ${res.path}`);
+      if (saved.ok) showToast(isId ? `Tersimpan: ${saved.path}` : `Saved: ${saved.path}`);
     }
   };
 
-  const handleTrimExport = async () => {
-    const song = songPool.find((s) => s.id === trimSongId);
-    if (!song) return;
+  const handleTrimWav = async () => {
+    if (!deckSong) return;
     setTrimBusy(true);
     try {
-      const info = await window.auva.resolveStream(song.id, settings.audioQuality);
+      const info = await window.auva.resolveStream(deckSong.id, settings.audioQuality);
       if (info.error || !info.url) {
-        showToast(info.error || 'Stream audio tidak tersedia.');
+        showToast(info.error || 'Stream tidak tersedia.');
         return;
       }
       const res = await trimAudioStreamToWavBase64({
@@ -418,451 +276,561 @@ export function DjStudioView() {
         startSec: trimStart,
         endSec: trimEnd,
         mode: trimMode,
-        fadeInSec: trimFadeIn ? 2 : 0,
-        fadeOutSec: trimFadeOut ? 3 : 0,
+        fadeInSec: 2,
+        fadeOutSec: 3,
       });
       if (!res.ok || !res.base64) {
         showToast(res.error || 'Gagal memotong audio.');
         return;
       }
-      const safe = song.title.replace(/[^a-zA-Z0-9_-]/g, '_');
       const saved = await window.auva.saveExportFile({
-        defaultName: `AuvaDesk-Clip-${safe}.wav`,
+        defaultName: `AuvaDesk-Clip-${deckSong.title.replace(/[^a-zA-Z0-9_-]/g, '_')}.wav`,
         dataBase64: res.base64,
         kind: 'wav',
       });
-      if (saved.ok) showToast(isId ? `Potongan audio (.WAV) disimpan: ${saved.path}` : `Trimmed clip saved: ${saved.path}`);
+      if (saved.ok) showToast(isId ? `Klip .WAV disimpan: ${saved.path}` : `Clip saved: ${saved.path}`);
     } finally {
       setTrimBusy(false);
     }
   };
 
-  const renderDeck = (which: 'A' | 'B', state: DeckUiState, waveRef: React.RefObject<HTMLCanvasElement | null>) => {
-    const setter = which === 'A' ? setDeckA : setDeckB;
-    const tone = which === 'A' ? '#d97736' : '#38bdf8';
+  const Knob = ({
+    label,
+    value,
+    min,
+    max,
+    large,
+    onChange,
+  }: {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    large?: boolean;
+    onChange: (v: number) => void;
+  }) => {
+    const norm = (value - min) / (max - min);
+    const deg = -135 + norm * 270;
     return (
-      <div className="dj-deck-card" style={{ borderTop: `3px solid ${tone}` }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <strong style={{ color: tone, fontFamily: 'var(--font-mono)' }}>DECK {which}</strong>
-          <span className="tanya-meta-chip">{Math.round(state.bpm * state.rate)} BPM · {state.rate.toFixed(2)}x</span>
-        </div>
-
-        <select
-          className="select-input"
-          style={{ width: '100%' }}
-          value={state.song?.id || ''}
-          onChange={(e) => {
-            const found = songPool.find((s) => s.id === e.target.value);
-            if (found) loadSongToDeck(which, found);
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+        <button
+          type="button"
+          className={`rotary-knob${large ? ' large' : ''}`}
+          style={{ transform: `rotate(${deg}deg)` }}
+          onWheel={(e) => {
+            e.preventDefault();
+            const step = (max - min) / 20;
+            onChange(Math.max(min, Math.min(max, Math.round(value + (e.deltaY < 0 ? step : -step)))));
           }}
+          onClick={() => onChange(0)}
+          title={`${label}: ${value} (gulir mouse untuk putar, klik untuk reset)`}
+          aria-label={label}
         >
-          <option value="">{isId ? `-- Pilih lagu untuk Deck ${which} --` : `-- Pick track for Deck ${which} --`}</option>
-          {songPool.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.title} - {s.artistNames}
-            </option>
-          ))}
-        </select>
-
-        {/* Live Waveform Canvas (click to seek) */}
-        <canvas
-          ref={waveRef}
-          width={380}
-          height={72}
-          className="dj-waveform-canvas"
-          onClick={(e) => {
-            if (!state.duration) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-            djEngine.getDeck(which).audio.currentTime = ratio * state.duration;
-          }}
-        />
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
-          <span>{formatTime(state.currentTime)}</span>
-          <span>{state.loading ? (isId ? 'Memuat...' : 'Loading...') : state.song?.title || (isId ? 'Kosong' : 'Empty')}</span>
-          <span>{formatTime(state.duration)}</span>
-        </div>
-
-        {/* Transport & Sync */}
-        <div className="form-row" style={{ justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="btn-primary" style={{ minHeight: 34 }} onClick={() => toggleDeckPlay(which)}>
-              {state.playing ? <IconPause size={15} /> : <IconPlay size={15} />}
-              {state.playing ? 'Pause' : 'Play'}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ minHeight: 34, padding: '0 10px' }}
-              onClick={() => {
-                const a = djEngine.getDeck(which).audio;
-                a.currentTime = state.hotCues[0] ?? 0;
-              }}
-            >
-              CUE
-            </button>
-            <button type="button" className="btn-secondary" style={{ minHeight: 34, padding: '0 10px' }} onClick={() => triggerBrake(which)}>
-              {isId ? 'Rem' : 'Brake'}
-            </button>
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="btn-secondary" style={{ minHeight: 32, padding: '0 10px' }} onClick={() => syncBpm(which)}>
-              SYNC
-            </button>
-            <button
-              type="button"
-              className={`preset-chip${state.keyLock ? ' active' : ''}`}
-              onClick={() => setter((p) => ({ ...p, keyLock: !p.keyLock }))}
-            >
-              KeyLock
-            </button>
-          </div>
-        </div>
-
-        {/* Tempo / Pitch Slider */}
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-          <span style={{ minWidth: 54 }}>Tempo</span>
-          <input
-            type="range"
-            min={0.7}
-            max={1.4}
-            step={0.01}
-            value={state.rate}
-            onChange={(e) => setDeckRate(which, parseFloat(e.target.value))}
-            style={{ flex: 1, accentColor: tone }}
-          />
-          <button type="button" className="btn-ghost" style={{ minHeight: 24, fontSize: 11 }} onClick={() => setDeckRate(which, 1)}>
-            1.0x
-          </button>
-        </label>
-
-        {/* 4 Hot Cues */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
-          {state.hotCues.map((cue, idx) => (
-            <button
-              key={idx}
-              type="button"
-              className={`preset-chip${cue !== null ? ' active' : ''}`}
-              onClick={() => {
-                if (cue === null) {
-                  setter((p) => {
-                    const next = [...p.hotCues];
-                    next[idx] = p.currentTime;
-                    return { ...p, hotCues: next };
-                  });
-                } else {
-                  djEngine.getDeck(which).audio.currentTime = cue;
-                }
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setter((p) => {
-                  const next = [...p.hotCues];
-                  next[idx] = null;
-                  return { ...p, hotCues: next };
-                });
-              }}
-              title={isId ? 'Klik kiri set/lompat, klik kanan hapus' : 'Click to set/jump, right-click to clear'}
-            >
-              Cue {idx + 1} {cue !== null ? formatTime(cue) : ''}
-            </button>
-          ))}
-        </div>
-
-        {/* Beat Loop Controls */}
-        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginRight: 4 }}>Loop:</span>
-          {[0.5, 1, 2, 4, 8, 16].map((b) => (
-            <button
-              key={b}
-              type="button"
-              className={`preset-chip${state.loopBeats === b ? ' active' : ''}`}
-              style={{ padding: '4px 7px', fontSize: 11.5 }}
-              onClick={() => toggleBeatLoop(which, state.loopBeats === b ? null : b)}
-            >
-              {b === 0.5 ? '1/2' : b}
-            </button>
-          ))}
-          {state.loopBeats !== null && (
-            <button type="button" className="btn-ghost" style={{ minHeight: 24, fontSize: 11 }} onClick={() => toggleBeatLoop(which, null)}>
-              Exit
-            </button>
-          )}
-        </div>
-
-        {/* Stem Isolation & 3-Band EQ */}
-        <div className="preset-chips">
-          {(
-            [
-              ['full', isId ? 'Utuh' : 'Full'],
-              ['vocal', isId ? 'Vokal' : 'Vocals'],
-              ['music', isId ? 'Musik' : 'Inst'],
-              ['no_bass', isId ? 'Tanpa bass' : 'No bass'],
-            ] as Array<[StemMode, string]>
-          ).map(([sm, lbl]) => (
-            <button
-              key={sm}
-              type="button"
-              className={`preset-chip${state.stem === sm ? ' active' : ''}`}
-              style={{ padding: '4px 8px', fontSize: 11.5 }}
-              onClick={() => {
-                setter((p) => ({ ...p, stem: sm }));
-                djEngine.setDeckStem(which, sm);
-              }}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, fontSize: 11.5 }}>
-          {(
-            [
-              ['low', 'Low', state.lowDb],
-              ['mid', 'Mid', state.midDb],
-              ['high', 'High', state.highDb],
-            ] as Array<['low' | 'mid' | 'high', string, number]>
-          ).map(([band, lbl, val]) => (
-            <label key={band} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <span>{lbl}: {val > 0 ? `+${val}` : val}dB</span>
-              <input
-                type="range"
-                min={-18}
-                max={12}
-                step={1}
-                value={val}
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  djEngine.setDeckEq(which, band, v);
-                  setter((p) => ({ ...p, [`${band}Db`]: v }));
-                }}
-                style={{ width: '100%', accentColor: tone }}
-              />
-            </label>
-          ))}
-        </div>
+          <span className="rotary-knob-pointer" />
+        </button>
+        <span style={{ fontSize: 11.5, color: '#acb1b8', fontWeight: 600 }}>{label}</span>
       </div>
     );
   };
 
   return (
-    <div className="stage-inner">
-      <div className="page-header">
-        <div>
-          <h1 className="display-title">{isId ? 'Meja DJ & Pemotong Audio' : 'DJ Table & Audio Trimmer'}</h1>
-          <p className="page-subtitle">
-            {isId
-              ? 'Mixer dua deck (Sisi A & B), 11 efek FX langsung, Auto DJ 7 transisi, perekam mix .WAV, dan pemotong klip audio.'
-              : 'Dual-deck DJ mixer (A & B), 11 live FX pads, 7-transition Auto DJ, .WAV mix recorder, and audio trimmer.'}
-          </p>
-        </div>
-        <div className="tab-bar" role="tablist">
-          <button type="button" role="tab" aria-selected={subTab === 'mixer'} className={`tab-btn${subTab === 'mixer' ? ' active' : ''}`} onClick={() => setSubTab('mixer')}>
-            {isId ? 'Meja DJ (Dual Deck)' : 'DJ Table (Dual Deck)'}
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'trimmer'} className={`tab-btn${subTab === 'trimmer' ? ' active' : ''}`} onClick={() => setSubTab('trimmer')}>
-            {isId ? 'Potong Audio (.WAV)' : 'Audio Trimmer (.WAV)'}
-          </button>
-        </div>
-      </div>
-
-      {subTab === 'mixer' && (
-        <>
-          <div className="dj-table-grid">
-            {renderDeck('A', deckA, waveARef)}
-
-            {/* Center Mixer & Auto DJ */}
-            <div className="dj-mixer-col">
-              <div style={{ textAlign: 'center' }}>
-                <div style={{ fontWeight: 800, fontSize: 13, letterSpacing: '0.06em', color: 'var(--accent-text)' }}>AUTO DJ</div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 2 }}>{isId ? '7 Gaya Transisi' : '7 Transition Styles'}</div>
-              </div>
-
-              <select
-                className="select-input"
-                value={autoTransition}
-                onChange={(e) => setAutoTransition(e.target.value as AutoDjTransition)}
-              >
-                {AUTO_DJ_TRANSITIONS.map((tr) => (
-                  <option key={tr.id} value={tr.id}>{isId ? tr.idName : tr.enName}</option>
-                ))}
-              </select>
-
-              <button type="button" className="btn-primary" disabled={autoMixing} onClick={runAutoDjMix}>
-                {autoMixing ? (isId ? 'Mencampur...' : 'Mixing...') : isId ? 'Jalankan Auto DJ' : 'Run Auto DJ'}
-              </button>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '12px 0', borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, fontFamily: 'var(--font-mono)' }}>
-                  <span style={{ color: '#d97736' }}>A</span>
-                  <span>CROSSFADER</span>
-                  <span style={{ color: '#38bdf8' }}>B</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={crossfade}
-                  onChange={(e) => {
-                    const v = parseFloat(e.target.value);
-                    setCrossfade(v);
-                    djEngine.setCrossfader(v);
-                  }}
-                  style={{ width: '100%', accentColor: 'var(--accent)' }}
-                  aria-label="DJ Crossfader"
-                />
-              </div>
-
-              <button
-                type="button"
-                className={recordingMix ? 'btn-primary' : 'btn-secondary'}
-                style={recordingMix ? { background: '#e25563', color: '#fff' } : undefined}
-                onClick={toggleRecordMix}
-              >
-                {recordingMix ? (isId ? 'Stop & Simpan .WAV' : 'Stop & Save .WAV') : isId ? 'Rekam Mix (.WAV)' : 'Record Mix (.WAV)'}
-              </button>
+    <div className="studio-fullscreen">
+      {/* Photorealistic Spinning Vinyl Intro Animation (matches ref_05_dj.png!) */}
+      {showIntro && (
+        <div className="studio-vinyl-intro" aria-hidden="true">
+          <div className="vinyl-disc-giant">
+            <svg width="46" height="46" viewBox="0 0 32 32" fill="none">
+              <path d="M6 21a10 10 0 1 1 20 0" stroke="#111316" strokeWidth="2.8" strokeLinecap="round" />
+              <rect x="10.2" y="15" width="2.6" height="9" rx="1.3" fill="#111316" />
+              <rect x="14.7" y="11" width="2.6" height="13" rx="1.3" fill="#111316" />
+              <rect x="19.2" y="14" width="2.6" height="10" rx="1.3" fill="#111316" />
+            </svg>
+            <div style={{ color: '#111316', fontFamily: 'var(--font-display)', fontSize: 28, fontWeight: 800, letterSpacing: '-0.03em' }}>
+              AuvaDesk Studio
             </div>
-
-            {renderDeck('B', deckB, waveBRef)}
           </div>
-
-          {/* 11 Live FX Pads + Timeline Undo/Redo */}
-          <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="section-header" style={{ marginBottom: 0 }}>
-              <div>
-                <h2 className="section-title">{isId ? '11 Pad Efek DJ Langsung' : '11 Live DJ FX Pads'}</h2>
-                <p className="setting-desc">
-                  {isId
-                    ? `Aktifkan satu atau gabungan efek secara real-time. Riwayat timeline: ${fxHistory.length} aksi (Ctrl+Z Undo / Ctrl+Y Redo).`
-                    : `Toggle live Web Audio FX pads. Timeline history: ${fxHistory.length} actions (Ctrl+Z Undo / Ctrl+Y Redo).`}
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ minHeight: 30 }}
-                  disabled={activeFx.size === 0}
-                  onClick={() => {
-                    setActiveFx(new Set());
-                    djEngine.applyFxSet(new Set());
-                  }}
-                >
-                  {isId ? 'Matikan Semua FX' : 'Clear All FX'}
-                </button>
-              </div>
-            </div>
-            <div className="dj-fx-grid">
-              {DJ_FX_PADS.map((pad) => (
-                <button
-                  key={pad.id}
-                  type="button"
-                  className={`dj-pad-btn${activeFx.has(pad.id) ? ' active' : ''}`}
-                  onClick={() => toggleFxPad(pad.id)}
-                >
-                  {isId ? pad.idName : pad.enName}
-                </button>
-              ))}
-            </div>
-          </section>
-        </>
+        </div>
       )}
 
-      {/* TAB 2: AUDIO TRIMMER -> .WAV EXPORT */}
-      {subTab === 'trimmer' && (
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <h2 className="section-title">{isId ? 'Pemotong & Ekspor Klip Audio (.WAV 16-bit PCM)' : 'Audio Clip Trimmer (.WAV 16-bit PCM)'}</h2>
-          <p className="setting-desc">
-            {isId
-              ? 'Potong bagian favorit lagu (misalnya bagian Reff untuk nada dering atau klip konten), pilih mode utuh/vokal/musik, tambahkan Fade In/Out, lalu ekspor langsung ke file .WAV.'
-              : 'Trim any segment of a song, optionally isolate vocals or instrumental, apply Fade In/Out, and export directly to lossless 16-bit PCM .WAV.'}
-          </p>
+      {/* TOP HARDWARE STUDIO BAR (matches ref_07_pengaturan.png!) */}
+      <header className="studio-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ minHeight: 32, padding: '0 10px', borderRadius: 9 }}
+            onClick={() => {
+              djEngine.stopAll();
+              setActiveTab('home');
+            }}
+            aria-label="Exit Studio"
+          >
+            &lsaquo;
+          </button>
+          <strong style={{ fontFamily: 'var(--font-display)', fontSize: 15, letterSpacing: '-0.02em' }}>
+            AuvaDesk Studio
+          </strong>
 
-          <div>
-            <div className="setting-label" style={{ marginBottom: 6 }}>{isId ? 'Pilih lagu sumber' : 'Select source song'}</div>
+          <div style={{ display: 'flex', gap: 4, marginLeft: 6 }}>
+            {(
+              [
+                ['single', isId ? 'Satu lagu' : 'Single track'],
+                ['dual', isId ? 'Dua lagu' : 'Dual deck'],
+                ['video', isId ? 'Video lirik & Poster' : 'Lyric video & Poster'],
+                ['trimmer', isId ? 'Potong .WAV' : 'Trim .WAV'],
+              ] as Array<[StudioModeTab, string]>
+            ).map(([t, lbl]) => (
+              <button
+                key={t}
+                type="button"
+                className="btn-ghost"
+                style={{
+                  minHeight: 32,
+                  borderRadius: 9,
+                  background: modeTab === t ? '#23262b' : 'transparent',
+                  color: modeTab === t ? '#ffffff' : '#898f96',
+                }}
+                onClick={() => setModeTab(t)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Center Beat Indicator + BPM Stepper */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', gap: 4 }}>
+            {[0, 1, 2, 3].map((b) => (
+              <span
+                key={b}
+                style={{
+                  width: 10,
+                  height: 4,
+                  borderRadius: 99,
+                  background: deckPlaying && Math.floor(deckTime * (bpm / 60)) % 4 === b ? '#ffffff' : 'rgba(255,255,255,0.2)',
+                }}
+              />
+            ))}
+          </div>
+          <button type="button" className="btn-secondary" style={{ minHeight: 28, padding: '0 9px', borderRadius: 8 }} onClick={() => setBpm((x) => Math.max(60, x - 2))}>
+            -
+          </button>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 700 }}>{Math.round(bpm * tempoRate)} BPM</span>
+          <button type="button" className="btn-secondary" style={{ minHeight: 28, padding: '0 9px', borderRadius: 8 }} onClick={() => setBpm((x) => Math.min(200, x + 2))}>
+            +
+          </button>
+        </div>
+
+        {/* Right: Undo/Redo + Simpan File (.WAV) + Window Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ minHeight: 30, padding: '0 10px', borderRadius: 8 }}
+            disabled={undoStack.length === 0}
+            onClick={() => {
+              const prev = undoStack[undoStack.length - 1];
+              setRedoStack((r) => [...r, fxEvents]);
+              setFxEvents(prev);
+              setUndoStack((u) => u.slice(0, -1));
+            }}
+            title="Undo (Ctrl+Z)"
+          >
+            &#8630;
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ minHeight: 30, padding: '0 10px', borderRadius: 8 }}
+            disabled={redoStack.length === 0}
+            onClick={() => {
+              const next = redoStack[redoStack.length - 1];
+              setUndoStack((u) => [...u, fxEvents]);
+              setFxEvents(next);
+              setRedoStack((r) => r.slice(0, -1));
+            }}
+            title="Redo (Ctrl+Y)"
+          >
+            &#8631;
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ minHeight: 32, padding: '0 12px', borderRadius: 9 }}
+            onClick={toggleRecordWav}
+          >
+            <IconDownload size={14} /> {recordingMix ? (isId ? 'Stop & Simpan .WAV' : 'Stop & Save') : isId ? 'Simpan file' : 'Save file'}
+          </button>
+          <div className="window-controls">
+            <button type="button" className="win-btn" onClick={() => window.auva?.windowControl('minimize')}>&minus;</button>
+            <button type="button" className="win-btn" onClick={() => window.auva?.windowControl('maximize')}>&#9633;</button>
+            <button type="button" className="win-btn close" onClick={() => window.auva?.windowControl('close')}>&times;</button>
+          </div>
+        </div>
+      </header>
+
+      {/* TAB 1: SATU LAGU HARDWARE TURNTABLE + DAW TIMELINE + 12-PAD FX + KNOBS */}
+      {modeTab === 'single' && (
+        <>
+          {/* Track Strip */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 18px', borderBottom: '1px solid rgba(255,255,255,0.06)', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              {deckSong?.thumbnailUrl ? (
+                <img src={deckSong.thumbnailUrl} alt="" style={{ width: 38, height: 38, borderRadius: 8, objectFit: 'cover' }} />
+              ) : (
+                <div style={{ width: 38, height: 38, borderRadius: 8, background: '#1e2024', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <IconNote size={18} />
+                </div>
+              )}
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>{deckSong?.title || 'Pilih lagu untuk Studio'}</div>
+                <div style={{ fontSize: 12, color: '#898f96' }}>
+                  {deckSong?.artistNames || 'AuvaDesk'} · {formatTime(deckTime)} / {formatTime(deckDur)}
+                </div>
+              </div>
+            </div>
             <select
               className="select-input"
-              style={{ width: '100%' }}
-              value={trimSongId}
+              style={{ maxWidth: 320, borderRadius: 10 }}
+              value={deckSong?.id || ''}
               onChange={(e) => {
-                setTrimSongId(e.target.value);
-                const s = songPool.find((x) => x.id === e.target.value);
-                if (s?.durationSec) {
-                  setTrimStart(0);
-                  setTrimEnd(Math.min(30, s.durationSec));
-                }
+                const found = songPool.find((s) => s.id === e.target.value);
+                if (found) loadDeck('A', found);
               }}
             >
               {songPool.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title} - {s.artistNames} ({formatTime(s.durationSec)})
-                </option>
+                <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>
               ))}
             </select>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
-              <span>{isId ? 'Mulai (detik)' : 'Start (sec)'}: <strong>{formatTime(trimStart)}</strong></span>
-              <input
-                type="number"
-                className="text-input"
-                min={0}
-                max={600}
-                value={trimStart}
-                onChange={(e) => setTrimStart(Math.max(0, parseInt(e.target.value, 10) || 0))}
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
-              <span>{isId ? 'Selesai (detik)' : 'End (sec)'}: <strong>{formatTime(trimEnd)}</strong></span>
-              <input
-                type="number"
-                className="text-input"
-                min={1}
-                max={600}
-                value={trimEnd}
-                onChange={(e) => setTrimEnd(Math.max(trimStart + 1, parseInt(e.target.value, 10) || trimStart + 15))}
-              />
-            </label>
-          </div>
-
-          <div>
-            <div className="setting-label" style={{ marginBottom: 6 }}>{isId ? 'Mode pemrosesan audio' : 'Audio processing mode'}</div>
-            <div className="preset-chips">
-              {(
-                [
-                  ['full', isId ? 'Utuh (Potong saja)' : 'Full (Trim only)'],
-                  ['vocal', isId ? 'Vokal saja' : 'Vocals focus'],
-                  ['music', isId ? 'Musik saja (Karaoke)' : 'Instrumental'],
-                  ['mute_middle', isId ? 'Bisu bagian tengah' : 'Mute middle'],
-                ] as Array<[typeof trimMode, string]>
-              ).map(([m, lbl]) => (
-                <button key={m} type="button" className={`preset-chip${trimMode === m ? ' active' : ''}`} onClick={() => setTrimMode(m)}>
-                  {lbl}
-                </button>
-              ))}
+          {/* 3-LANE DAW TIMELINE (Lagu / Filter / Efek) */}
+          <div className="studio-daw-lanes">
+            <div className="studio-lane">
+              <div className="studio-lane-label">Lagu</div>
+              <div style={{ position: 'relative', padding: '8px 14px' }}>
+                <canvas
+                  ref={laneWaveRef}
+                  width={1200}
+                  height={110}
+                  style={{ width: '100%', height: '100%', cursor: 'pointer' }}
+                  onClick={(e) => {
+                    if (!deckDur) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    djEngine.getDeck('A').audio.currentTime = ((e.clientX - rect.left) / rect.width) * deckDur;
+                  }}
+                />
+              </div>
+            </div>
+            <div className="studio-lane">
+              <div className="studio-lane-label">
+                <div>Filter</div>
+                <div style={{ fontSize: 10.5, color: '#6f7580', marginTop: 4 }}>High pass</div>
+                <div style={{ fontSize: 10.5, color: '#6f7580', marginTop: 8 }}>Low pass</div>
+              </div>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', padding: '0 14px' }}>
+                <div style={{ width: '100%', height: 2, background: filterKnob !== 0 ? '#3b95d2' : 'rgba(255,255,255,0.08)' }} />
+              </div>
+            </div>
+            <div className="studio-lane">
+              <div className="studio-lane-label">Efek</div>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6, padding: '0 14px', overflow: 'hidden' }}>
+                {fxEvents.slice(-14).map((ev, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 7,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      background: `${ev.color}30`,
+                      border: `1px solid ${ev.color}`,
+                      color: '#ffffff',
+                    }}
+                  >
+                    {ev.key}: {ev.name}
+                  </span>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="form-row" style={{ fontSize: 13 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input type="checkbox" checked={trimFadeIn} onChange={(e) => setTrimFadeIn(e.target.checked)} />
-              <span>Fade In (2s)</span>
-            </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <input type="checkbox" checked={trimFadeOut} onChange={(e) => setTrimFadeOut(e.target.checked)} />
-              <span>Fade Out (3s)</span>
-            </label>
-          </div>
+          {/* 3 HARDWARE MODULES ALONG BOTTOM (Turntable | 12-Pad FX Matrix | Rotary Knobs + Tempo Fader) */}
+          <div className="studio-hardware-deck">
+            {/* LEFT MODULE: Realistic Spinning Vinyl Turntable Platter */}
+            <div className="studio-hw-module" style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '100%', width: 92 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      minHeight: 34,
+                      borderRadius: 10,
+                      background: loopActive ? '#ffffff' : '#23262b',
+                      color: loopActive ? '#111316' : '#eff1f5',
+                    }}
+                    onClick={() => setLoopActive((l) => !l)}
+                  >
+                    Loop {loopBeats}
+                  </button>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button type="button" className="btn-secondary" style={{ minHeight: 30, padding: 0, borderRadius: 8 }} onClick={() => setLoopBeats((b) => Math.max(1, b / 2))}>-</button>
+                    <button type="button" className="btn-secondary" style={{ minHeight: 30, padding: 0, borderRadius: 8 }} onClick={() => setLoopBeats((b) => Math.min(16, b * 2))}>+</button>
+                  </div>
+                </div>
 
-          <div>
-            <button type="button" className="btn-primary" disabled={trimBusy || !trimSongId} onClick={handleTrimExport}>
-              {trimBusy ? (isId ? 'Memproses & mengodekan .WAV...' : 'Processing .WAV...') : isId ? 'Ekspor Potongan (.WAV)' : 'Export Clip (.WAV)'}
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="circle-glass-btn"
+                    style={{ width: 46, height: 46, background: '#131416', borderColor: 'rgba(255,255,255,0.16)' }}
+                    onClick={() => { djEngine.getDeck('A').audio.currentTime = 0; }}
+                    title="Rewind"
+                  >
+                    <IconPrev size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    className="circle-glass-btn"
+                    style={{
+                      width: 60,
+                      height: 60,
+                      background: deckPlaying ? '#ffffff' : '#131416',
+                      color: deckPlaying ? '#111316' : '#ffffff',
+                      borderColor: 'rgba(255,255,255,0.2)',
+                    }}
+                    onClick={() => togglePlayDeck('A')}
+                    aria-label={deckPlaying ? 'Pause Deck' : 'Play Deck'}
+                  >
+                    {deckPlaying ? <IconPause size={22} /> : <IconPlay size={22} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className={`vinyl-platter${deckPlaying ? ' spinning' : ''}`}>
+                <div style={{ width: 82, height: 82, borderRadius: '50%', overflow: 'hidden', border: '3px solid #121316', background: '#23262b' }}>
+                  {deckSong?.thumbnailUrl && <img src={deckSong.thumbnailUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+                </div>
+              </div>
+            </div>
+
+            {/* CENTER MODULE: 12-PAD 2x6 KEYBOARD FX MATRIX (Q..Y / A..H) */}
+            <div className="studio-hw-module" style={{ gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+                  <strong style={{ fontSize: 15 }}>Efek</strong>
+                  <span style={{ fontSize: 12, color: '#898f96' }}>
+                    {isId ? 'Klik atau tekan Q-Y / A-H untuk memakai efek' : 'Click or press Q-Y / A-H for live FX'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ minHeight: 32, padding: '0 12px', borderRadius: 10 }}
+                    onClick={() => setModeTab('dual')}
+                  >
+                    Auto DJ
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      minHeight: 32,
+                      padding: '0 12px',
+                      borderRadius: 10,
+                      background: recordingMix ? '#fa5441' : undefined,
+                      color: recordingMix ? '#ffffff' : undefined,
+                    }}
+                    onClick={toggleRecordWav}
+                  >
+                    ● {recordingMix ? 'Stop' : isId ? 'Rekam' : 'Rec'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="studio-fx-matrix">
+                {HARDWARE_FX_PADS.map((pad) => {
+                  const on = activePads.has(pad.key);
+                  return (
+                    <button
+                      key={pad.key}
+                      type="button"
+                      className={`studio-fx-pad dj-pad-btn${on ? ' active' : ''}`}
+                      style={{ '--pad-color': pad.color } as React.CSSProperties}
+                      onClick={() => togglePad(pad)}
+                    >
+                      <span className="studio-fx-key">{pad.key}</span>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 13, color: '#ffffff' }}>{pad.name}</div>
+                        <div style={{ fontSize: 11.5, color: '#898f96' }}>{pad.sub}</div>
+                        <div className="studio-fx-meter">
+                          <div className="studio-fx-meter-fill" style={{ width: `${on ? 100 : pad.fillPct}%` }} />
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* RIGHT MODULE: Brushed-Metal Rotary Knobs (Filter, High, Mid, Low, Gain) + Key Lock + Tempo Fader */}
+            <div className="studio-hw-module" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <Knob
+                label="Filter"
+                value={filterKnob}
+                min={-100}
+                max={100}
+                large
+                onChange={(v) => {
+                  setFilterKnob(v);
+                  syncFxToEngine(activePads);
+                }}
+              />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                <Knob label="High" value={highDb} min={-12} max={12} onChange={(v) => { setHighDb(v); djEngine.setDeckEq('A', 'high', v); }} />
+                <Knob label="Mid" value={midDb} min={-12} max={12} onChange={(v) => { setMidDb(v); djEngine.setDeckEq('A', 'mid', v); }} />
+                <Knob label="Low" value={lowDb} min={-12} max={12} onChange={(v) => { setLowDb(v); djEngine.setDeckEq('A', 'low', v); }} />
+                <Knob label="Gain" value={gainDb} min={-12} max={12} onChange={setGainDb} />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', height: '100%', width: 76 }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{
+                    minHeight: 30,
+                    padding: '0 8px',
+                    fontSize: 11.5,
+                    borderRadius: 9,
+                    background: keyLock ? '#ffffff' : '#23262b',
+                    color: keyLock ? '#111316' : '#eff1f5',
+                  }}
+                  onClick={() => setKeyLock((k) => !k)}
+                >
+                  Key lock
+                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <button type="button" className="btn-secondary" style={{ minHeight: 24, padding: '0 6px', borderRadius: 6 }} onClick={() => setPitchSemi((p) => Math.max(-6, p - 1))}>-</button>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 700 }}>{pitchSemi}</span>
+                  <button type="button" className="btn-secondary" style={{ minHeight: 24, padding: '0 6px', borderRadius: 6 }} onClick={() => setPitchSemi((p) => Math.min(6, p + 1))}>+</button>
+                </div>
+                <input
+                  type="range"
+                  className="eq-vertical"
+                  style={{ height: 118 }}
+                  min={0.6}
+                  max={1.5}
+                  step={0.02}
+                  value={tempoRate}
+                  onChange={(e) => applyTempo(parseFloat(e.target.value))}
+                  aria-label="Tempo Fader"
+                />
+                <span style={{ fontSize: 11, color: '#acb1b8' }}>Tempo</span>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* TAB 2: DUA LAGU (DUAL DECK CROSSFADER + AUTO DJ 7 TRANSITIONS) */}
+      {modeTab === 'dual' && (
+        <div style={{ flex: 1, overflowY: 'auto', padding: 24, display: 'grid', gridTemplateColumns: '1fr 240px 1fr', gap: 18, alignItems: 'start' }}>
+          <div className="studio-hw-module" style={{ gap: 14 }}>
+            <strong style={{ color: '#fa5441' }}>DECK A</strong>
+            <select className="select-input" value={deckSong?.id || ''} onChange={(e) => { const s = songPool.find((x) => x.id === e.target.value); if (s) loadDeck('A', s); }}>
+              {songPool.map((s) => <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>)}
+            </select>
+            <button type="button" className="btn-primary" onClick={() => togglePlayDeck('A')}>
+              {deckPlaying ? 'Pause Deck A' : 'Play Deck A'}
             </button>
           </div>
-        </section>
+
+          <div className="studio-hw-module" style={{ gap: 14, alignItems: 'stretch' }}>
+            <strong style={{ textAlign: 'center', color: '#74c0f5' }}>AUTO DJ · CROSSFADER</strong>
+            <select className="select-input" value={autoTransition} onChange={(e) => setAutoTransition(e.target.value as AutoDjTransition)}>
+              <option value="auto">Otomatis</option>
+              <option value="smooth">Halus</option>
+              <option value="sweep">Sapu</option>
+              <option value="echo">Echo</option>
+              <option value="roll">Gulung</option>
+              <option value="brake">Rem</option>
+              <option value="cut">Potong</option>
+            </select>
+            <input
+              type="range"
+              className="seek-range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={crossfade}
+              onChange={(e) => {
+                const v = parseFloat(e.target.value);
+                setCrossfade(v);
+                djEngine.setCrossfader(v);
+              }}
+            />
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                const target = crossfade < 0.5 ? 1 : 0;
+                setCrossfade(target);
+                djEngine.setCrossfader(target);
+                showToast(`Transisi Auto DJ (${autoTransition}) ke Deck ${target === 1 ? 'B' : 'A'}.`);
+              }}
+            >
+              Jalankan Auto DJ
+            </button>
+          </div>
+
+          <div className="studio-hw-module" style={{ gap: 14 }}>
+            <strong style={{ color: '#3b95d2' }}>DECK B</strong>
+            <select className="select-input" value={deckBSong?.id || ''} onChange={(e) => { const s = songPool.find((x) => x.id === e.target.value); if (s) loadDeck('B', s); }}>
+              <option value="">-- Pilih lagu Deck B --</option>
+              {songPool.map((s) => <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>)}
+            </select>
+            <button type="button" className="btn-primary" onClick={() => togglePlayDeck('B')}>
+              {deckBPlaying ? 'Pause Deck B' : 'Play Deck B'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: VIDEO LIRIK & POSTER */}
+      {modeTab === 'video' && (
+        <div style={{ flex: 1, overflowY: 'auto', padding: '24px 36px' }}>
+          <StudioView />
+        </div>
+      )}
+
+      {/* TAB 4: POTONG AUDIO (.WAV 16-BIT PCM) */}
+      {modeTab === 'trimmer' && (
+        <div style={{ flex: 1, overflowY: 'auto', padding: 32, maxWidth: 720, margin: '0 auto', width: '100%' }}>
+          <div className="studio-hw-module" style={{ gap: 16 }}>
+            <h2 className="section-title">{isId ? 'Pemotong Audio (.WAV 16-bit PCM)' : 'Audio Clip Trimmer (.WAV)'}</h2>
+            <select className="select-input" value={deckSong?.id || ''} onChange={(e) => { const s = songPool.find((x) => x.id === e.target.value); if (s) loadDeck('A', s); }}>
+              {songPool.map((s) => <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>)}
+            </select>
+            <div className="form-row">
+              <label style={{ flex: 1 }}>Mulai (detik)<input type="number" className="text-input" style={{ width: '100%', marginTop: 4 }} value={trimStart} onChange={(e) => setTrimStart(Math.max(0, parseInt(e.target.value, 10) || 0))} /></label>
+              <label style={{ flex: 1 }}>Selesai (detik)<input type="number" className="text-input" style={{ width: '100%', marginTop: 4 }} value={trimEnd} onChange={(e) => setTrimEnd(Math.max(trimStart + 1, parseInt(e.target.value, 10) || 30))} /></label>
+            </div>
+            <div className="preset-chips">
+              {(['full', 'vocal', 'music', 'mute_middle'] as const).map((m) => (
+                <button key={m} type="button" className={`preset-chip${trimMode === m ? ' active' : ''}`} onClick={() => setTrimMode(m)}>
+                  {m === 'full' ? 'Utuh' : m === 'vocal' ? 'Vokal' : m === 'music' ? 'Musik saja' : 'Bisu tengah'}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="btn-primary" disabled={trimBusy || !deckSong} onClick={handleTrimWav}>
+              {trimBusy ? 'Mengodekan .WAV...' : 'Ekspor Potongan (.WAV)'}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

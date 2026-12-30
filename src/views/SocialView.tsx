@@ -107,7 +107,7 @@ export function SocialView() {
   } = useApp();
 
   const isId = settings.language === 'id';
-  const [tab, setTab] = useState<SocialTab>('tebak');
+  const [tab, setTab] = useState<SocialTab>('live');
 
   // ---- Tebak Lagu 2.0 state ----
   const [extraPool, setExtraPool] = useState<Song[]>([]);
@@ -598,30 +598,31 @@ export function SocialView() {
   const pinnedMsg = liveState.messages.find((m) => m.pinned);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+    <div className="stage-inner">
       <header className="page-header">
         <div>
-          <h1 className="display-title">{isId ? 'Sosial & Game' : 'Social & Games'}</h1>
+          <h1 className="display-title">
+            {tab === 'live' ? (isId ? 'Dengar Bersama' : 'Listen Together') : tab === 'tebak' ? (isId ? 'Tebak Lagu' : 'Guess the Song') : isId ? 'Titik Temu' : 'Taste Blend'}
+          </h1>
           <p className="page-subtitle">
             {isId
-              ? 'Tebak Lagu 1 detik & 10 detik, Dengar Bersama LAN 2.0 (request lagu & vote skip), serta Titik Temu.'
-              : '1-second & 10-second Guess the Song, LAN Listen Together 2.0 (requests & vote-skip), and Taste Blend.'}
+              ? 'Dengar Bersama LAN 2.0 (request lagu & vote skip), Tebak Lagu 1 detik & 10 detik, serta Titik Temu.'
+              : 'LAN Listen Together 2.0 (song requests & vote-skip), 1s & 10s Guess the Song, and Taste Blend.'}
           </p>
         </div>
+        <div className="tab-bar" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === 'live'} className={`tab-btn${tab === 'live' ? ' active' : ''}`} onClick={() => setTab('live')}>
+            {isId ? 'Dengar Bersama' : 'Listen Together'}
+            {liveState.role !== 'idle' ? ' (Live)' : ''}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'tebak'} className={`tab-btn${tab === 'tebak' ? ' active' : ''}`} onClick={() => setTab('tebak')}>
+            {isId ? 'Tebak Lagu 2.0' : 'Guess the Song 2.0'}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'titik'} className={`tab-btn${tab === 'titik' ? ' active' : ''}`} onClick={() => setTab('titik')}>
+            {isId ? 'Titik Temu' : 'Taste Blend'}
+          </button>
+        </div>
       </header>
-
-      <div className="tab-bar" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'tebak'} className={`tab-btn${tab === 'tebak' ? ' active' : ''}`} onClick={() => setTab('tebak')}>
-          {isId ? 'Tebak Lagu 2.0' : 'Guess the Song 2.0'}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'live'} className={`tab-btn${tab === 'live' ? ' active' : ''}`} onClick={() => setTab('live')}>
-          {isId ? 'Dengar Bersama' : 'Listen Together'}
-          {liveState.role !== 'idle' ? ' (Live)' : ''}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'titik'} className={`tab-btn${tab === 'titik' ? ' active' : ''}`} onClick={() => setTab('titik')}>
-          {isId ? 'Titik Temu' : 'Taste Blend'}
-        </button>
-      </div>
 
       {/* ---- TAB 1: TEBAK LAGU 2.0 ---- */}
       {tab === 'tebak' && (
@@ -843,225 +844,229 @@ export function SocialView() {
         </div>
       )}
 
-      {/* ---- TAB 2: DENGAR BERSAMA 2.0 (LAN ROOM + REQUESTS + VOTE SKIP + PIN CHAT) ---- */}
+      {/* ---- TAB 2: DENGAR BERSAMA 2.0 (exact ref_04_sosial.png layout!) ---- */}
       {tab === 'live' && (
-        <div className="eq-layout">
+        <div className="social-live-layout">
           {liveState.role === 'idle' ? (
-            <>
-              <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <IconUsers size={18} />
-                  <h2 className="section-title">{isId ? 'Buat Ruang Dengar Bersama (Host)' : 'Host a Listen Together Room'}</h2>
-                </div>
-                <p className="setting-desc" style={{ fontSize: 13 }}>
-                  {isId
-                    ? 'Buka ruang LAN di Wi-Fi yang sama: sinkronkan pemutaran, terima permintaan lagu dari teman, vote lewati lagu, dan sematkan pesan obrolan.'
-                    : 'Host a LAN room on your Wi-Fi with synced playback, guest song requests, vote-to-skip, and pinned chat messages.'}
-                </p>
-                <input type="text" className="text-input" value={hostName} onChange={(e) => setHostName(e.target.value)} placeholder={isId ? 'Nama Host' : 'Host Name'} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <form className="form-row" onSubmit={handleJoinRoom}>
                 <button type="button" className="btn-primary" disabled={liveBusy} onClick={handleHostRoom}>
-                  {liveBusy ? (isId ? 'Membuka ruang...' : 'Starting room...') : isId ? 'Buat Ruang LAN' : 'Start LAN Room'}
+                  {liveBusy ? (isId ? 'Membuka...' : 'Starting...') : isId ? 'Buat ruang' : 'Create room'}
                 </button>
-              </section>
-
-              <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <h2 className="section-title">{isId ? 'Gabung ke Ruang Teman (Tamu)' : 'Join a Friend Room (Guest)'}</h2>
-                <form onSubmit={handleJoinRoom} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <input type="text" className="text-input" value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder={isId ? 'Nama Kamu' : 'Your Name'} />
-                  <input type="text" className="text-input" value={joinUrlInput} onChange={(e) => setJoinUrlInput(e.target.value)} placeholder="http://192.168.x.x:port?code=XXXXXX" />
-                  {liveError && <div className="banner-error">{liveError}</div>}
-                  <button type="submit" className="btn-primary" disabled={liveBusy || !joinUrlInput.trim()}>
-                    {isId ? 'Gabung Ruang' : 'Join Room'}
+                <input
+                  type="text"
+                  className="text-input"
+                  style={{ maxWidth: 320 }}
+                  value={joinUrlInput}
+                  onChange={(e) => setJoinUrlInput(e.target.value)}
+                  placeholder={isId ? 'Kode atau tautan ruang LAN' : 'Room code or LAN link'}
+                />
+                {joinUrlInput.trim() && (
+                  <button type="submit" className="btn-secondary" disabled={liveBusy}>
+                    {isId ? 'Gabung' : 'Join'}
                   </button>
-                </form>
-              </section>
-            </>
-          ) : (
-            <>
-              <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="section-header" style={{ marginBottom: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className="tanya-meta-chip" style={{ color: '#34d399', borderColor: '#34d399' }}>
-                      {liveState.role === 'host' ? 'HOST' : 'GUEST'} · {liveState.roomCode}
-                    </span>
-                    <h2 className="section-title">{isId ? 'Ruang Aktif' : 'Active Room'}</h2>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {liveState.role === 'host' && (
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        style={{ minHeight: 30, fontSize: 12 }}
-                        onClick={async () => {
-                          const st = await window.auva.regenerateLiveRoomCode();
-                          setLiveState(st);
-                          showToast(isId ? `Kode ruang baru: ${st.roomCode}` : `New room code: ${st.roomCode}`);
-                        }}
-                      >
-                        {isId ? 'Ganti Kode' : 'New Code'}
-                      </button>
-                    )}
-                    <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 12 }} onClick={handleLeaveRoom}>
-                      {isId ? 'Keluar' : 'Leave'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="form-row">
-                  <input type="text" className="text-input" readOnly value={liveState.joinUrl} />
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => {
-                      navigator.clipboard.writeText(liveState.joinUrl);
-                      showToast(isId ? 'Tautan ruang disalin!' : 'Room link copied!');
-                    }}
-                  >
-                    {isId ? 'Salin' : 'Copy'}
-                  </button>
-                </div>
-
-                <div className="preset-chips">
-                  {liveState.members.map((m) => (
-                    <span key={m} className="tanya-meta-chip">{m}</span>
-                  ))}
-                </div>
-
-                <div className="panel-card" style={{ background: 'var(--bg-recessed)', padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{isId ? 'Sedang Diputar Bersama' : 'Now Playing Together'}</div>
-                    <div style={{ fontWeight: 700, marginTop: 2 }}>
-                      {liveState.currentSong ? `${liveState.currentSong.title} · ${liveState.currentSong.artistNames}` : isId ? 'Belum ada lagu' : 'Idle'}
-                    </div>
-                  </div>
-                  <button type="button" className="btn-secondary" style={{ minHeight: 32 }} onClick={handleVoteSkip}>
-                    {isId ? `Lewati lagu ini? (${liveState.skipVotes?.length ?? 0})` : `Vote skip (${liveState.skipVotes?.length ?? 0})`}
-                  </button>
-                </div>
-
-                {/* Minta Lagu (Song Request Queue) */}
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div className="setting-label">{isId ? 'Minta Lagu (Request)' : 'Request a Song'}</div>
-                  <div className="form-row">
-                    <select className="select-input" style={{ flex: 1 }} value={requestSongId} onChange={(e) => setRequestSongId(e.target.value)}>
-                      <option value="">{isId ? '-- Pilih lagu untuk diminta --' : '-- Pick a song to request --'}</option>
-                      {candidatePool.slice(0, 50).map((s) => (
-                        <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>
-                      ))}
-                    </select>
-                    <button type="button" className="btn-primary" disabled={!requestSongId} onClick={handleRequestSong}>
-                      {isId ? 'Kirim Request' : 'Request'}
-                    </button>
-                  </div>
-
-                  {(liveState.requests?.length ?? 0) > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-                      {liveState.requests!.map((req) => (
-                        <div
-                          key={req.id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            gap: 8,
-                            padding: '8px 10px',
-                            borderRadius: 'var(--radius-sm)',
-                            background: 'var(--bg-recessed)',
-                            border: '1px solid var(--border)',
-                          }}
-                        >
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 600, fontSize: 13 }}>{req.song.title}</div>
-                            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                              {req.song.artistNames} · {isId ? 'Diminta oleh' : 'By'} {req.requester}
-                            </div>
-                          </div>
-                          {liveState.role === 'host' && (
-                            <div style={{ display: 'flex', gap: 4 }}>
-                              <button
-                                type="button"
-                                className="btn-primary"
-                                style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
-                                onClick={async () => {
-                                  await window.auva.approveLiveRequest(req.id);
-                                  playSong(req.song);
-                                }}
-                              >
-                                {isId ? 'Putar' : 'Play'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-ghost"
-                                style={{ minHeight: 28, fontSize: 12 }}
-                                onClick={() => window.auva.dismissLiveRequest(req.id)}
-                              >
-                                &times;
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 360 }}>
-                <h2 className="section-title">{isId ? 'Obrolan Ruang' : 'Room Chat'}</h2>
-                {pinnedMsg && (
-                  <div className="banner-warn" style={{ padding: '7px 10px', fontSize: 12.5 }}>
-                    <span>
-                      <IconPin size={12} filled /> <strong>{pinnedMsg.sender}:</strong> {pinnedMsg.text}
-                    </span>
-                  </div>
                 )}
-                <div
-                  style={{
-                    flex: 1,
-                    maxHeight: 290,
-                    overflowY: 'auto',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    padding: 10,
-                    borderRadius: 'var(--radius-ctrl)',
-                    background: 'var(--bg-recessed)',
-                    border: '1px solid var(--border)',
+              </form>
+              {liveError && <div className="banner-error">{liveError}</div>}
+
+              <div className="room-grid">
+                <div className="room-card">
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800 }}>
+                    {isId ? 'Ruang Host LAN Kamu' : 'Your LAN Host Room'}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                    {currentSong ? `${currentSong.title}, ${currentSong.artistNames}` : isId ? 'Sinkronkan lagu secara real-time di Wi-Fi lokal.' : 'Sync music live over local Wi-Fi.'}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+                    <span style={{ fontSize: 12.5, color: '#4ade80' }}>● {hostName}</span>
+                    <button type="button" className="btn-primary" style={{ minHeight: 36, padding: '0 18px' }} onClick={handleHostRoom}>
+                      {isId ? 'Buka' : 'Host'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="room-card">
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 800 }}>
+                    {isId ? 'Tebak Lagu 1 Detik' : '1-Sec Song Quiz'}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                    {isId ? 'Uji telinga dari pustaka & tangga lagu.' : 'Test your ear from charts & library.'}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                    <button type="button" className="btn-primary" style={{ minHeight: 36, padding: '0 18px' }} onClick={() => setTab('tebak')}>
+                      {isId ? 'Main' : 'Play'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="room-card">
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 800 }}>
+                    {isId ? 'Titik Temu Selera' : 'Taste Blend'}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                    {isId ? 'Bandingkan kode AUVA1 & buat playlist gabungan.' : 'Compare taste codes & build a blend.'}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                    <button type="button" className="btn-primary" style={{ minHeight: 36, padding: '0 18px' }} onClick={() => setTab('titik')}>
+                      {isId ? 'Buka' : 'Open'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="section-header" style={{ marginBottom: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="tanya-meta-chip" style={{ color: '#4ade80', borderColor: '#4ade80' }}>
+                    {liveState.role === 'host' ? 'HOST' : 'GUEST'} · {liveState.roomCode}
+                  </span>
+                  <h2 className="section-title">{isId ? 'Ruang Aktif' : 'Active Room'}</h2>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {liveState.role === 'host' && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ minHeight: 32, fontSize: 12 }}
+                      onClick={async () => {
+                        const st = await window.auva.regenerateLiveRoomCode();
+                        setLiveState(st);
+                        showToast(isId ? `Kode ruang baru: ${st.roomCode}` : `New code: ${st.roomCode}`);
+                      }}
+                    >
+                      {isId ? 'Ganti Kode' : 'New Code'}
+                    </button>
+                  )}
+                  <button type="button" className="btn-secondary" style={{ minHeight: 32, fontSize: 12 }} onClick={handleLeaveRoom}>
+                    {isId ? 'Keluar' : 'Leave'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="form-row">
+                <input type="text" className="text-input" readOnly value={liveState.joinUrl} />
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    navigator.clipboard.writeText(liveState.joinUrl);
+                    showToast(isId ? 'Tautan ruang disalin!' : 'Room link copied!');
                   }}
                 >
-                  {liveState.messages.length === 0 ? (
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                      {isId ? 'Belum ada pesan. Sapa temanmu di bawah.' : 'No messages yet.'}
-                    </div>
-                  ) : (
-                    liveState.messages.map((msg) => (
-                      <div key={msg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                  {isId ? 'Salin' : 'Copy'}
+                </button>
+              </div>
+
+              <div className="preset-chips">
+                {liveState.members.map((m) => (
+                  <span key={m} className="tanya-meta-chip">{m}</span>
+                ))}
+              </div>
+
+              <div className="panel-card" style={{ background: 'rgba(255,255,255,0.06)', padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{isId ? 'Sedang Diputar Bersama' : 'Now Playing Together'}</div>
+                  <div style={{ fontWeight: 700, marginTop: 2 }}>
+                    {liveState.currentSong ? `${liveState.currentSong.title} · ${liveState.currentSong.artistNames}` : isId ? 'Belum ada lagu' : 'Idle'}
+                  </div>
+                </div>
+                <button type="button" className="btn-secondary" style={{ minHeight: 32 }} onClick={handleVoteSkip}>
+                  {isId ? `Lewati lagu ini? (${liveState.skipVotes?.length ?? 0})` : `Vote skip (${liveState.skipVotes?.length ?? 0})`}
+                </button>
+              </div>
+
+              <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="setting-label">{isId ? 'Minta Lagu (Request)' : 'Request a Song'}</div>
+                <div className="form-row">
+                  <select className="select-input" style={{ flex: 1 }} value={requestSongId} onChange={(e) => setRequestSongId(e.target.value)}>
+                    <option value="">{isId ? '-- Pilih lagu untuk diminta --' : '-- Pick a song --'}</option>
+                    {candidatePool.slice(0, 50).map((s) => (
+                      <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn-primary" style={{ minHeight: 38 }} disabled={!requestSongId} onClick={handleRequestSong}>
+                    {isId ? 'Kirim' : 'Request'}
+                  </button>
+                </div>
+
+                {(liveState.requests?.length ?? 0) > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {liveState.requests!.map((req) => (
+                      <div key={req.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', borderRadius: 12, background: 'rgba(255,255,255,0.06)' }}>
                         <div>
-                          <strong style={{ color: 'var(--accent-text)' }}>{msg.sender}: </strong>
-                          <span>{msg.text}</span>
+                          <div style={{ fontWeight: 700, fontSize: 13 }}>{req.song.title}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{req.requester}</div>
                         </div>
                         {liveState.role === 'host' && (
-                          <button
-                            type="button"
-                            className={`icon-btn${msg.pinned ? ' active' : ''}`}
-                            style={{ width: 24, height: 24 }}
-                            onClick={() => window.auva.pinLiveChatMessage(msg.id)}
-                            title={isId ? 'Sematkan pesan' : 'Pin message'}
-                          >
-                            <IconPin size={12} filled={Boolean(msg.pinned)} />
-                          </button>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button type="button" className="btn-primary" style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }} onClick={async () => { await window.auva.approveLiveRequest(req.id); playSong(req.song); }}>
+                              {isId ? 'Putar' : 'Play'}
+                            </button>
+                            <button type="button" className="btn-ghost" style={{ minHeight: 28 }} onClick={() => window.auva.dismissLiveRequest(req.id)}>&times;</button>
+                          </div>
                         )}
                       </div>
-                    ))
-                  )}
-                </div>
-                <form className="form-row" onSubmit={handleSendChat}>
-                  <input type="text" className="text-input" value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder={isId ? 'Tulis pesan ke ruang...' : 'Send a message...'} />
-                  <button type="submit" className="btn-primary" disabled={!chatText.trim()}>{isId ? 'Kirim' : 'Send'}</button>
-                </form>
-              </section>
-            </>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
           )}
+
+          {/* Right Floating Liquid Glass Chat Panel (ref_04_sosial.png!) */}
+          <aside className="floating-chat-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontFamily: 'var(--font-display)', fontSize: 20 }}>{isId ? 'Obrolan ruang' : 'Room chat'}</strong>
+              <span style={{ fontSize: 12.5, color: '#4ade80', fontWeight: 600 }}>
+                ● {liveState.role !== 'idle' ? `${liveState.members.length} online` : 'LAN Siap'}
+              </span>
+            </div>
+
+            {pinnedMsg && (
+              <div className="banner-warn" style={{ padding: '7px 12px', fontSize: 12.5 }}>
+                <span><IconPin size={12} filled /> <strong>{pinnedMsg.sender}:</strong> {pinnedMsg.text}</span>
+              </div>
+            )}
+
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {liveState.messages.length === 0 ? (
+                <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 12 }}>
+                  {liveState.role === 'idle'
+                    ? isId ? 'Buat ruang LAN atau gabung ke teman untuk mulai mengobrol sambil dengar musik bersama.' : 'Host or join a LAN room to chat live.'
+                    : isId ? 'Belum ada pesan. Sapa temanmu di bawah.' : 'No messages yet.'}
+                </div>
+              ) : (
+                liveState.messages.map((msg) => (
+                  <div key={msg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ padding: '9px 13px', borderRadius: 16, background: 'rgba(255,255,255,0.08)', maxWidth: '88%' }}>
+                      <div style={{ fontSize: 11.5, color: '#74c0f5', fontWeight: 700 }}>{msg.sender}</div>
+                      <div style={{ fontSize: 13.5, marginTop: 2 }}>{msg.text}</div>
+                    </div>
+                    {liveState.role === 'host' && (
+                      <button type="button" className="icon-btn" onClick={() => window.auva.pinLiveChatMessage(msg.id)}>
+                        <IconPin size={12} filled={Boolean(msg.pinned)} />
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form className="form-row" onSubmit={handleSendChat}>
+              <input
+                type="text"
+                className="text-input"
+                disabled={liveState.role === 'idle'}
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                placeholder={isId ? 'Tulis pesan' : 'Write a message'}
+              />
+              <button type="submit" className="circle-glass-btn" style={{ width: 40, height: 40 }} disabled={liveState.role === 'idle' || !chatText.trim()} aria-label="Send">
+                &uarr;
+              </button>
+            </form>
+          </aside>
         </div>
       )}
 
