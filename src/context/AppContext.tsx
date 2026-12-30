@@ -346,7 +346,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [syncingYt, setSyncingYt] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({
     status: 'idle',
-    currentVersion: '1.0.0',
+    currentVersion: '2.0.0',
     latestVersion: null,
     releaseNotes: null,
     progressPct: 0,

@@ -1367,7 +1367,7 @@ export class AuvaStore {
   exportBackupData(): Record<string, unknown> {
     return {
       format: 'auvadesk-backup-v1',
-      sourceApp: 'AuvaDesk-1.0.0',
+      sourceApp: 'AuvaDesk-2.0.0',
       exportedAt: Date.now(),
       settings: this.getSettings(),
       songs: this.queryAll('SELECT * FROM song'),
