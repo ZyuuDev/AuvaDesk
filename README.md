@@ -1,84 +1,54 @@
-# AuvaDesk
+# AuvaDesk v3.0.0
 
-Desktop music streaming, local library, Web Audio DSP studio, synced lyrics, guitar chords, and creative music companion for Windows, built with **Electron + React + TypeScript + SQLite**.
+Native Windows desktop music player, GPU-accelerated Liquid Glass interface, real-time PCM DSP & DJ Studio, synced lyrics, multi-instrument chords, and music companion built with **Kotlin + Compose Multiplatform Desktop + Skia GPU (SKSL Shaders) + Concentus Opus + JAAD AAC + OkHttp + JNA + SQLite**.
 
 Created by **Arrasyd Nanda Fairuz** ([ZyuuDev](https://github.com/ZyuuDev)).
 
 ---
 
-## Features
+## Highlights in v3.0.0 (Native Kotlin + Skia GPU)
 
-- **Full-Track Streaming & Local Library**
-  - Search and play songs, albums, artists, and song radio with smooth HTTP 206 playback past every length barrier.
-  - Scan local folders (`MP3`, `FLAC`, `M4A`, `OGG`, `OPUS`, `WAV`) with embedded cover art extraction and metadata indexing in SQLite (`sql.js`).
-  - One-click **Offline Downloads** saved locally with automatic offline playback priority.
-- **Sound Shape (10-Band Web Audio DSP)**
-  - 10-band parametric equalizer (`32 Hz` to `16 kHz`), Preamp, AutoEQ `.txt` profile import, Bass Warmth, Room Reverb, Speed/Pitch control, Loudness Normalization, Limiter, Crossfade, and a real-time 32-bar spectrum analyser.
-- **Synced Lyrics & Guitar Chord Viewer**
-  - Multi-provider synced lyrics with millisecond offset tuning, non-Latin romanization, and lyrics translation.
-  - Built-in **Guitar Chord Viewer** with SVG fretboard diagrams, Transpose (`-6` to `+6`), Capo (`0` to `7`), and per-song chord sheet editor.
-- **Tanya Auva (On-Device ONNX Assistant)**
-  - Fast local intent classifier (`intent.onnx`) running completely offline on your computer to play songs, adjust settings, control playback, and jump to features.
-- **Creative Studio**
-  - **Poster Maker** (4 aspect ratios, 4 styles, custom photo, PNG export), **Song Card** (selectable lyric quotes, PNG export / copy), **Lyric Video Maker** (9:16 animated export to MP4 via FFmpeg or WebM), and **Look Back Recap** PNG export.
-- **Social, Games & Automation**
-  - **Tebak Lagu** (10-second audio quiz with streak & local leaderboard).
-  - **Dengar Bersama** (local LAN listen-together rooms with playback sync and live chat).
-  - **Titik Temu** (taste code comparison & automatic blend playlist builder).
-  - **Kabar Rilis** (new releases radar with highlights for artists in your library).
-  - **Routines & Morning Music** (scheduled playback + natural-language routine creator).
-  - **Desktop Island** (frameless always-on-top mini player pill), **Ambient Mode**, and **OLED Night Screen**.
-- **Publish-Ready Auth & Auto-Updates**
-  - **Chrome Browser Google Sign-In (OAuth 2.0 + PKCE)** with Windows DPAPI (`safeStorage`) encrypted tokens and YouTube Data API v3 library sync.
-  - **Automatic Delta Updates** via `electron-updater` + `.blockmap` on GitHub Releases so users never need to manually re-download the `.exe` installer.
+- **True GPU Optical Liquid Glass & Hardware SKSL Shaders**
+  - Live Skia `PictureRecorder` + `RuntimeEffect` SKSL shaders for quarter-circle lens refraction, 9-tap chromatic edge dispersion, click water ripples, and pointer specular glow.
+  - Photorealistic SKSL cast-aluminum chassis, 96-dot strobe vinyl platter with anisotropic lacquer fans, articulated 3D metallic tonearm, and 22-flute brushed-metal rotary knobs in **AuvaDesk Studio**.
+  - Audio-reactive SKSL edge fire (`burn`), aurora (`veil`), and volumetric concert beams in **Mode Panggung**.
+- **Anti-57s Full-Length Audio & Real-Time 48kHz PCM DSP**
+  - Full-length YouTube Music streaming (`IOS_PRODUCER` DASH Fragmented MP4 via JAAD AAC + `ANDROID_VR` WebM/Opus via Concentus 1.0.2) with HTTP 206 chunked range streaming and zero 57-second stalls.
+  - 10 animated Sound Styles (`Asli`, `Bass tebal`, `Jernih`, `Lirih`, `Konser`, `8D`, `Lo-fi`, `Slowed + reverb`, `Sped up`, `Nightcore`), hold-to-compare A/B bypass (`Dengar asli`), 10-band parametric EQ + AutoEq presets, 6 speaker profiles, stem isolation, 4 LUFS targets, and audio output device picker.
+- **100% Lossless Database Compatibility**
+  - Directly opens existing `%APPDATA%\auvadesk\auvadesk.db` via `sqlite-jdbc` with automatic one-time `.v2-backup.db` safety backup so all playlists, liked songs, play history, streak, downloads, and settings stay intact.
+- **Complete 30+ Screens & Native Windows Features**
+  - Beranda (2x2 mosaic, fanned 3-cover widgets, cascading stepped spine carousel), Cari, Pustaka, Lagu Disukai, Detail Playlist (CSV/M3U8 export, custom cover, multi-select), Kamu, Statistik, Streak (10 animated Bezier flame tiers + calendar), Kilas Balik (8 slides + 12 listener personas), Suara, Pengaturan (12 sections + live Island/Mini previews + backup/restore/undo), AuvaDesk Studio (Satu lagu, Dua lagu Automix, Video lirik, Mix tersimpan, Potong `.WAV`, 12 FX pads, 10-sound PCM sampler), Dengar Bersama (LAN rooms + chat + song requests + vote skip), Tebak Lagu (1s/3s/10s + Friend Challenge), Semua Rak, Rilis Baru, Tangga Lagu (6 countries), Riwayat, Unduhan, Cache, Lagu di Perangkat, Impor (CSV/M3U/TXT column mapper + links), Performa (5s FPS benchmark), Akun (Chrome PKCE Google OAuth), Mode Panggung, Layar Santai, Timer & Jam Tidur, Gambar Lirik PNG exporter, and native JNA **Dynamic Island** & **Pemutar Mini** floating windows with `SetWindowDisplayAffinity`.
 
 ---
 
-## Getting Started (Local Development)
+## Build & Run (Kotlin + Compose Multiplatform Desktop)
 
 ### Prerequisites
-- **Node.js** v22 or newer (`v24` recommended)
+- **JDK 17** (Eclipse Temurin / Adoptium recommended, includes `jpackage`)
 - **Windows 10 / 11** (64-bit)
-- Optional: `ffmpeg` on `PATH` for `.mp4` Lyric Video exports (falls back to `.webm` automatically if absent)
 
-### Install & Run
+### Run Locally
 ```powershell
-git clone https://github.com/ZyuuDev/AuvaDesk.git
-cd AuvaDesk
-npm install
-npm start
+cd desktop-kt
+.\gradlew.bat run
 ```
 
-### Typecheck & Build
+### Build Native Windows Distributable (`AuvaDesk.exe`)
 ```powershell
-npm run typecheck
-npm run build
+cd desktop-kt
+.\gradlew.bat createDistributable
 ```
+The standalone native Windows app image is created at `desktop-kt/build/compose/binaries/main/app/AuvaDesk/AuvaDesk.exe`.
 
-### Build Windows Installer (`.exe` + `.blockmap`)
+To build a full Windows `.exe` installer (requires WiX Toolset, preinstalled on GitHub Actions `windows-latest`):
 ```powershell
-npm run dist
+cd desktop-kt
+.\gradlew.bat packageExe
 ```
-The compiled NSIS installer is written to `release/`.
-
----
-
-## Publishing, Chrome OAuth & Auto-Update Setup
-
-See [docs/PUBLISH_GUIDE.md](docs/PUBLISH_GUIDE.md) for the complete 2-minute guide to:
-1. Creating a free Google Cloud Desktop OAuth Client ID for 1-click Chrome sign-in.
-2. Pushing version tags (`git tag v1.0.1 && git push origin main --tags`) to trigger `.github/workflows/release.yml` and push automatic delta updates to all installed users.
-
----
-
-## Tech Stack
-- **Shell & Main Process:** Electron 35, Node.js, esbuild, `electron-updater`
-- **Renderer UI:** React 19, TypeScript 5.7, Vite 6
-- **Storage & Audio:** `sql.js` (SQLite WASM), `music-metadata`, Web Audio API DSP
-- **Design System:** Warm Obsidian / Pure Black OLED / Warm Paper themes, cover-reactive accent palette, 11 bundled OFL-1.1 typefaces (see [DESIGN.md](DESIGN.md))
 
 ---
 
 ## License
 
-MIT License. Copyright (c) 2026 Arrasyd Nanda Fairuz ([zyuudev](https://github.com/zyuudev)). See [LICENSE](LICENSE).
+MIT License. Copyright (c) 2026 Arrasyd Nanda Fairuz ([ZyuuDev](https://github.com/ZyuuDev)). See [LICENSE](LICENSE).

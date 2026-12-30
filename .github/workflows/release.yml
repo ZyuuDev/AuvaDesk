@@ -1,4 +1,4 @@
-name: Build & Publish AuvaDesk (Windows Auto-Update)
+name: Build & Publish AuvaDesk v3 (Windows Native Kotlin + Skia)
 
 on:
   push:
@@ -16,14 +16,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Eclipse Temurin JDK 17
+        uses: actions/setup-java@v4
         with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
 
       - name: Inject publish-config.json from repository secrets
         shell: pwsh
@@ -41,9 +39,18 @@ jobs:
           } | ConvertTo-Json
           Set-Content -Path "resources/publish-config.json" -Value $cfg -Encoding UTF8
 
-      - name: Typecheck and build Windows installer + delta blockmap + latest.yml
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build Native Windows Installer (.exe) and Portable Image via jpackage
+        shell: pwsh
+        working-directory: desktop-kt
         run: |
-          npm run typecheck
-          npm run dist:publish
+          .\gradlew.bat createDistributable packageExe --no-daemon --console=plain
+          $distDir = "build/compose/binaries/main/app/AuvaDesk"
+          Compress-Archive -Path "$distDir/*" -DestinationPath "build/AuvaDesk-Windows-Portable.zip" -Force
+
+      - name: Publish Release Assets to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            desktop-kt/build/compose/binaries/main/exe/*.exe
+            desktop-kt/build/AuvaDesk-Windows-Portable.zip

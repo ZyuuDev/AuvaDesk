@@ -6,6 +6,10 @@ dist/
 dist-electron/
 release/
 *.tsbuildinfo
+desktop-kt/build/
+desktop-kt/.gradle/
+desktop-kt/.kotlin/
+*.hprof
 
 # Local secrets, environment & runtime data
 .env
