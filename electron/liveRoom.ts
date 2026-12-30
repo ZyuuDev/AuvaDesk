@@ -1,6 +1,6 @@
 import http from 'node:http';
 import os from 'node:os';
-import type { LiveChatMessage, LiveRoomState, Song } from '../shared/types';
+import type { LiveChatMessage, LiveRoomState, LiveSongRequest, Song } from '../shared/types';
 
 function getLanIp(): string {
   const nets = os.networkInterfaces();
@@ -19,6 +19,8 @@ export class LiveRoomManager {
   private server: http.Server | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private onStateCb: ((state: LiveRoomState) => void) | null = null;
+  private onSkipApprovedCb: (() => void) | null = null;
+  private onRequestApprovedCb: ((song: Song) => void) | null = null;
   private state: LiveRoomState = {
     role: 'idle',
     roomCode: '',
@@ -30,6 +32,10 @@ export class LiveRoomManager {
     positionSec: 0,
     updatedAt: 0,
     messages: [],
+    requests: [],
+    skipVotes: [],
+    allowRequests: true,
+    allowVoteSkip: true,
   };
   private guestName = '';
 
@@ -37,17 +43,28 @@ export class LiveRoomManager {
     this.onStateCb = cb;
   }
 
+  onHostAction(cbs: { onSkip: () => void; onApproveSong: (song: Song) => void }): void {
+    this.onSkipApprovedCb = cbs.onSkip;
+    this.onRequestApprovedCb = cbs.onApproveSong;
+  }
+
   getState(): LiveRoomState {
     return this.state;
   }
 
   private emit(): void {
-    this.onStateCb?.({ ...this.state, members: [...this.state.members], messages: [...this.state.messages] });
+    this.onStateCb?.({
+      ...this.state,
+      members: [...this.state.members],
+      messages: [...this.state.messages],
+      requests: [...(this.state.requests ?? [])],
+      skipVotes: [...(this.state.skipVotes ?? [])],
+    });
   }
 
   async hostRoom(hostName: string, currentSong: Song | null, isPlaying: boolean, positionSec: number): Promise<LiveRoomState> {
     await this.leaveRoom();
-    const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const code = Math.random().toString(36).slice(2, 10).toUpperCase();
     const displayHost = hostName.trim() || 'Host AuvaDesk';
 
     return new Promise((resolve, reject) => {
@@ -79,34 +96,73 @@ export class LiveRoomManager {
           return;
         }
 
-        if (req.method === 'POST' && u.pathname === '/chat') {
+        const readJsonBody = (cb: (data: Record<string, unknown>) => void) => {
           let body = '';
           req.on('data', (chunk) => {
             body += chunk;
-            if (body.length > 8192) req.destroy();
+            if (body.length > 32768) req.destroy();
           });
           req.on('end', () => {
             try {
-              const parsed = JSON.parse(body) as { sender?: string; text?: string };
-              const txt = String(parsed.text ?? '').trim();
-              const sender = String(parsed.sender ?? 'Tamu').trim();
-              if (txt) {
-                const msg: LiveChatMessage = {
-                  id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                  sender,
-                  text: txt.slice(0, 300),
-                  at: Date.now(),
-                };
-                this.state.messages = [...this.state.messages.slice(-49), msg];
-                if (!this.state.members.includes(sender)) this.state.members.push(sender);
-                this.emit();
-              }
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true }));
+              cb(JSON.parse(body || '{}') as Record<string, unknown>);
             } catch {
               res.writeHead(400);
               res.end();
             }
+          });
+        };
+
+        if (req.method === 'POST' && u.pathname === '/chat') {
+          readJsonBody((parsed) => {
+            const txt = String(parsed.text ?? '').trim();
+            const sender = String(parsed.sender ?? 'Tamu').trim();
+            if (txt) {
+              const msg: LiveChatMessage = {
+                id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                sender,
+                text: txt.slice(0, 300),
+                at: Date.now(),
+              };
+              this.state.messages = [...this.state.messages.slice(-49), msg];
+              if (!this.state.members.includes(sender)) this.state.members.push(sender);
+              this.emit();
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          });
+          return;
+        }
+
+        if (req.method === 'POST' && u.pathname === '/request') {
+          readJsonBody((parsed) => {
+            const song = parsed.song as Song | undefined;
+            const requester = String(parsed.sender ?? 'Tamu').trim();
+            if (song?.id && song?.title && this.state.allowRequests !== false) {
+              const reqItem: LiveSongRequest = {
+                id: `req_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                requester,
+                song,
+                at: Date.now(),
+              };
+              this.state.requests = [...(this.state.requests ?? []).slice(-19), reqItem];
+              this.state.messages = [
+                ...this.state.messages.slice(-49),
+                { id: `sys_${Date.now()}`, sender: 'AuvaDesk', text: `${requester} meminta "${song.title}"`, at: Date.now() },
+              ];
+              this.emit();
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          });
+          return;
+        }
+
+        if (req.method === 'POST' && u.pathname === '/vote-skip') {
+          readJsonBody((parsed) => {
+            const voter = String(parsed.sender ?? 'Tamu').trim();
+            const result = this.registerVoteSkip(voter);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(result));
           });
           return;
         }
@@ -139,6 +195,10 @@ export class LiveRoomManager {
               at: Date.now(),
             },
           ],
+          requests: [],
+          skipVotes: [],
+          allowRequests: true,
+          allowVoteSkip: true,
         };
         this.emit();
         resolve(this.state);
@@ -146,13 +206,120 @@ export class LiveRoomManager {
     });
   }
 
+  private registerVoteSkip(voter: string): { skipped: boolean; votes: number; needed: number } {
+    const votes = new Set(this.state.skipVotes ?? []);
+    votes.add(voter);
+    const needed = Math.max(1, Math.ceil(this.state.members.length / 2));
+    this.state.skipVotes = Array.from(votes);
+    if (votes.size >= needed) {
+      this.state.skipVotes = [];
+      this.state.messages = [
+        ...this.state.messages.slice(-49),
+        { id: `sys_${Date.now()}`, sender: 'AuvaDesk', text: 'Vote lewati lagu terpenuhi!', at: Date.now() },
+      ];
+      this.emit();
+      this.onSkipApprovedCb?.();
+      return { skipped: true, votes: votes.size, needed };
+    }
+    this.emit();
+    return { skipped: false, votes: votes.size, needed };
+  }
+
   updateHostPlayback(song: Song | null, isPlaying: boolean, positionSec: number): void {
     if (this.state.role !== 'host') return;
+    if (song?.id !== this.state.currentSong?.id) {
+      this.state.skipVotes = [];
+    }
     this.state.currentSong = song;
     this.state.isPlaying = isPlaying;
     this.state.positionSec = positionSec;
     this.state.updatedAt = Date.now();
     this.emit();
+  }
+
+  async requestSong(song: Song): Promise<{ ok: boolean; error?: string }> {
+    if (this.state.role === 'host') {
+      const item: LiveSongRequest = {
+        id: `req_${Date.now()}`,
+        requester: this.state.hostName,
+        song,
+        at: Date.now(),
+      };
+      this.state.requests = [...(this.state.requests ?? []), item];
+      this.emit();
+      return { ok: true };
+    }
+    if (this.state.role === 'guest' && this.state.joinUrl) {
+      try {
+        const u = new URL(this.state.joinUrl);
+        await fetch(`${u.protocol}//${u.host}/request?code=${encodeURIComponent(this.state.roomCode)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sender: this.guestName, song }),
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Gagal mengirim permintaan.' };
+      }
+    }
+    return { ok: false, error: 'Belum terhubung ke ruang Dengar Bersama.' };
+  }
+
+  approveRequest(requestId: string): void {
+    if (this.state.role !== 'host') return;
+    const reqItem = (this.state.requests ?? []).find((r) => r.id === requestId);
+    if (!reqItem) return;
+    this.state.requests = (this.state.requests ?? []).filter((r) => r.id !== requestId);
+    this.state.messages = [
+      ...this.state.messages.slice(-49),
+      { id: `sys_${Date.now()}`, sender: 'AuvaDesk', text: `Permintaan "${reqItem.song.title}" ditambahkan ke antrean.`, at: Date.now() },
+    ];
+    this.emit();
+    this.onRequestApprovedCb?.(reqItem.song);
+  }
+
+  dismissRequest(requestId: string): void {
+    if (this.state.role !== 'host') return;
+    this.state.requests = (this.state.requests ?? []).filter((r) => r.id !== requestId);
+    this.emit();
+  }
+
+  async voteSkip(): Promise<{ skipped: boolean; votes: number; needed: number }> {
+    if (this.state.role === 'host') {
+      return this.registerVoteSkip(this.state.hostName);
+    }
+    if (this.state.role === 'guest' && this.state.joinUrl) {
+      try {
+        const u = new URL(this.state.joinUrl);
+        const res = await fetch(`${u.protocol}//${u.host}/vote-skip?code=${encodeURIComponent(this.state.roomCode)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sender: this.guestName }),
+        });
+        if (res.ok) return (await res.json()) as { skipped: boolean; votes: number; needed: number };
+      } catch {}
+    }
+    return { skipped: false, votes: 0, needed: 1 };
+  }
+
+  pinMessage(messageId: string): void {
+    if (this.state.role !== 'host') return;
+    this.state.messages = this.state.messages.map((m) => ({
+      ...m,
+      pinned: m.id === messageId ? !m.pinned : false,
+    }));
+    this.emit();
+  }
+
+  regenerateCode(): LiveRoomState {
+    if (this.state.role !== 'host') return this.state;
+    const newCode = Math.random().toString(36).slice(2, 10).toUpperCase();
+    const u = new URL(this.state.joinUrl);
+    u.searchParams.set('code', newCode);
+    this.state.roomCode = newCode;
+    this.state.joinUrl = u.toString();
+    this.emit();
+    return this.state;
   }
 
   async joinRoom(joinUrl: string, guestName: string): Promise<{ ok: boolean; state?: LiveRoomState; error?: string }> {
@@ -183,9 +350,7 @@ export class LiveRoomManager {
           const next = await fetchState();
           this.state = next;
           this.emit();
-        } catch {
-          // Keep last known state during transient LAN hiccup
-        }
+        } catch {}
       }, 2000);
 
       return { ok: true, state: this.state };
@@ -240,6 +405,10 @@ export class LiveRoomManager {
       positionSec: 0,
       updatedAt: 0,
       messages: [],
+      requests: [],
+      skipVotes: [],
+      allowRequests: true,
+      allowVoteSkip: true,
     };
     this.emit();
     return this.state;

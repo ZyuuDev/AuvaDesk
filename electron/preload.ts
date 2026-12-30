@@ -138,6 +138,48 @@ const api: AuvaBridge = {
     ipcRenderer.on('island:command', handler);
     return () => ipcRenderer.removeListener('island:command', handler);
   },
+  toggleMiniPlayer: () => ipcRenderer.invoke('mini:toggle'),
+  isMiniPlayerOpen: () => ipcRenderer.invoke('mini:isOpen'),
+  updateMiniPlayer: (payload) => ipcRenderer.invoke('mini:update', payload),
+  onMiniPlayerCommand: (cb) => {
+    const handler = (_e: unknown, cmd: Parameters<typeof cb>[0]) => cb(cmd);
+    ipcRenderer.on('mini:command', handler);
+    return () => ipcRenderer.removeListener('mini:command', handler);
+  },
+
+  getSystemInfo: () => ipcRenderer.invoke('system:info'),
+  onGlobalMediaCommand: (cb) => {
+    const handler = (_e: unknown, cmd: Parameters<typeof cb>[0]) => cb(cmd);
+    ipcRenderer.on('media:command', handler);
+    return () => ipcRenderer.removeListener('media:command', handler);
+  },
+  onPowerStatus: (cb) => {
+    const handler = (_e: unknown, ev: Parameters<typeof cb>[0]) => cb(ev);
+    ipcRenderer.on('system:power', handler);
+    return () => ipcRenderer.removeListener('system:power', handler);
+  },
+
+  searchLyricsVariants: (song, customQuery) => ipcRenderer.invoke('lyrics:variants', song, customQuery),
+  romanizeLinesWithScripts: (lines, scripts) => ipcRenderer.invoke('lyrics:romanizeScripts', lines, scripts),
+  getSongVersions: (song) => ipcRenderer.invoke('music:versions', song),
+
+  pickAndPreviewPlaylistFile: () => ipcRenderer.invoke('import:pickFile'),
+  importMappedPlaylistRows: (opts) => ipcRenderer.invoke('import:mappedRows', opts),
+  exportPlaylistToFile: (playlistId, format) => ipcRenderer.invoke('export:playlist', playlistId, format),
+  saveAudioCopies: (songs, format) => ipcRenderer.invoke('downloads:saveCopies', songs, format),
+  setPlaylistCover: (playlistId, dataUrl) => ipcRenderer.invoke('library:setPlaylistCover', playlistId, dataUrl),
+  getStorageStats: () => ipcRenderer.invoke('storage:stats'),
+  pickDownloadFolder: () => ipcRenderer.invoke('storage:pickDownloadFolder'),
+  clearRarelyPlayedDownloads: () => ipcRenderer.invoke('storage:clearRarelyPlayed'),
+  undoLastRestore: () => ipcRenderer.invoke('backup:undoRestore'),
+  deleteHistoryMatching: (query) => ipcRenderer.invoke('stats:deleteHistoryMatching', query),
+
+  requestLiveSong: (song) => ipcRenderer.invoke('live:requestSong', song),
+  approveLiveRequest: (requestId) => ipcRenderer.invoke('live:approveRequest', requestId),
+  dismissLiveRequest: (requestId) => ipcRenderer.invoke('live:dismissRequest', requestId),
+  voteSkipLiveSong: () => ipcRenderer.invoke('live:voteSkip'),
+  pinLiveChatMessage: (messageId) => ipcRenderer.invoke('live:pinMessage', messageId),
+  regenerateLiveRoomCode: () => ipcRenderer.invoke('live:regenerateCode'),
 
   saveExportFile: (opts) => ipcRenderer.invoke('export:saveFile', opts),
 };

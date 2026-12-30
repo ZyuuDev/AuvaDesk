@@ -241,7 +241,7 @@ export function SearchView() {
         </div>
       )}
 
-      {/* Search Results with Auvalys Category Filter Tabs */}
+      {/* Search Results with Category Filter Tabs */}
       {result && !searching && !result.error && (
         <>
           {result.songs.length === 0 && result.albums.length === 0 && result.artists.length === 0 && result.playlists.length === 0 ? (

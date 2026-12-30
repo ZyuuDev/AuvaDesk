@@ -3,7 +3,7 @@ import type { AuvaStore } from './db';
 
 /**
  * AuvaDesk MoodBook + MixBook + Vibe-Clash Guard
- * Matches Auvalys's rhythm/mood-aware radio ranking, Indonesian/global anti-DJ/remix filter,
+ * Rhythm and mood-aware radio ranking, Indonesian/global anti-DJ/remix filter,
  * on-device audio profile matching (energy, pulse, bpm, bassShare, brightShare),
  * and related_song graph neighbor energy inference.
  */
@@ -547,7 +547,7 @@ export function rankRadioCandidates(
 }
 
 /**
- * Smart Shuffle (Auvalys playback_shuffle_smart):
+ * Smart Shuffle (playback_shuffle_smart):
  * Keeps the currently playing song at index 0, then orders the rest so consecutive tracks
  * have smooth energy/BPM transitions, never jump straight from sad/calm to DJ,
  * and avoid back-to-back songs by the same artist.

@@ -96,6 +96,41 @@
   animation-duration: 0.01ms !important;
 }
 
+/* Liquid Glass translucency & refraction */
+:root[data-liquid-glass='true'] {
+  --surface: rgba(25, 25, 32, 0.58);
+  --surface-hover: rgba(38, 38, 48, 0.68);
+  --surface-active: rgba(48, 48, 60, 0.78);
+  --border: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --player-glass: rgba(16, 16, 22, 0.62);
+}
+
+:root[data-theme='light'][data-liquid-glass='true'] {
+  --surface: rgba(255, 255, 255, 0.64);
+  --surface-hover: rgba(246, 242, 236, 0.78);
+  --border: rgba(24, 24, 27, 0.14);
+  --border-strong: rgba(24, 24, 27, 0.24);
+  --player-glass: rgba(250, 248, 244, 0.68);
+}
+
+/* Bold text accessibility mode */
+:root[data-bold-text='true'] body {
+  font-weight: 600;
+}
+:root[data-bold-text='true'] .setting-label,
+:root[data-bold-text='true'] .track-title,
+:root[data-bold-text='true'] .nav-item {
+  font-weight: 700;
+}
+
+/* Performance Saver Tier: disable expensive backdrop blur filters */
+:root[data-perf='saver'] *,
+:root[data-perf='saver'] *::before,
+:root[data-perf='saver'] *::after {
+  backdrop-filter: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition-duration: 0.01ms !important;

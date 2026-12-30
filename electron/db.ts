@@ -22,14 +22,25 @@ export const DEFAULT_SETTINGS: AppSettings = {
   language: 'id',
   themeMode: 'dark',
   accentPreset: 'senja',
+  customAccentHex: '#d97736',
   followCoverColor: true,
   coverGlow: true,
+  liquidGlass: true,
+  glassBlurPx: 18,
+  glassRefraction: true,
+  glassWaterRipple: true,
+  boldText: false,
+  performanceTier: 'clear',
+  autoBatterySaver: true,
+  idleScreensaverMin: 0,
   fontFamily: 'Plus Jakarta Sans',
   displayScale: 1.0,
   smoothMotion: true,
   miniPlayerMaterial: 'frosted',
   chorusMarks: true,
   audioQuality: 'clear',
+  audioOutputDeviceId: 'default',
+  pauseOnHeadphoneUnplug: true,
   crossfadeSec: 0,
   gapless: true,
   autoplay: true,
@@ -38,25 +49,113 @@ export const DEFAULT_SETTINGS: AppSettings = {
   queueUnique: true,
   queueLocked: false,
   sleepFadeOut: true,
+  sleepStopMode: 'fade',
+  bedtime: {
+    enabled: false,
+    timeHHMM: '23:00',
+    days: [0, 1, 2, 3, 4, 5, 6],
+    stopMode: 'fade',
+  },
   hideExplicit: false,
   contentCountry: 'ID',
   saveHistory: true,
   saveSearches: true,
   lyricsFontSize: 21,
   lyricsLineGap: 18,
+  lyricsAlign: 'left',
   lyricsFollowSung: true,
   lyricsSoftOthers: true,
   lyricsDotsInPauses: true,
+  lyricsProvidersOrder: ['File', 'BetterLyrics', 'LrcLib', 'lrc.red', 'BiniLyrics', 'Unison', 'Paxsenix', 'KuGou'],
   romanizeMode: 'under',
+  romanizeScripts: {
+    korean: true,
+    japanese: true,
+    chinese: true,
+    thai: true,
+    cyrillic: true,
+    devanagari: true,
+    greek: true,
+    arabic: true,
+  },
   translationEnabled: false,
   translationProvider: 'free',
+  translationDisplayMode: 'under',
+  autoTranslateForeign: false,
   translationTargetLang: 'id',
   translationApiKey: '',
   translationModel: 'gpt-4o-mini',
   translationEndpoint: '',
+  chordInstrument: 'guitar',
+  chordLeftHanded: false,
+  chordSimplifyMode: 'original',
+  chordKeyLabels: 'numbers',
+  chordSyncPitch: false,
+  chordScrollSpeed: 1.0,
   tanyaInSearch: true,
   localFolders: [],
   autoCheckUpdates: true,
+  autoDownloadLiked: false,
+  downloadCopyFormat: 'm4a',
+  closeToTray: false,
+  startWithWindows: false,
+  globalMediaKeys: true,
+  homeShelfOrder: [
+    'recent',
+    'quick_picks',
+    'stations',
+    'most_played',
+    'time_vibe',
+    'mood_mix',
+    'unfinished',
+    'pinned',
+    'new_releases',
+    'discover',
+  ],
+  hiddenHomeShelves: [],
+  islandConfig: {
+    skin: 'glass',
+    leftSlot: 'cover',
+    rightSlot: 'eq',
+    coverShape: 'vinyl',
+    visualizer: 'bars',
+    progressStyle: 'edge',
+    lyricsMode: 'line',
+    wheelAction: 'volume',
+    idleMode: 'clock',
+    notchCurve: true,
+    marqueeTitle: true,
+    edgeGlow: true,
+    hideFromCapture: false,
+    openOn: 'hover',
+    hotkey: 'CommandOrControl+Alt+I',
+    position: 'center',
+  },
+  miniPlayerConfig: {
+    shape: 'card',
+    skin: 'glass',
+    coverShape: 'square',
+    tilt3d: true,
+    snapEdge: true,
+    lockPosition: false,
+    alwaysOnTop: true,
+    autoDimSec: 0,
+    wheelAction: 'volume',
+    hideFromCapture: false,
+    showLyricsInTitle: false,
+  },
+  stageConfig: {
+    lyricStyle: 'stack3d',
+    showClock: true,
+    showQueueLeft: true,
+    showLyricsRight: true,
+    edgeGlow: true,
+    glowStrength: 0.75,
+    darkenBg: 0.45,
+    liquidGlass: true,
+    followCursor: true,
+    backdropMode: 'coverflow3d',
+  },
   profileName: '',
   profileAvatar: '',
   userEqPresets: [],
@@ -71,6 +170,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
     roomWet: 0,
     bassWarmthDb: 0,
     loudnessNormalize: true,
+    soundStyle: 'asli',
+    speakerProfile: 'none',
+    stemMode: 'full',
+    loudnessTargetLufs: -16,
   },
 };
 
@@ -921,7 +1024,7 @@ export class AuvaStore {
     return rows.map((r) => String(r.relatedId));
   }
 
-  // Auvalys MixBook neighbourEnergyOf: infer energy/pulse/bpm from connected songs in related_song graph
+  // AuvaDesk MixBook neighbourEnergyOf: infer energy/pulse/bpm from connected songs in related_song graph
   getNeighbourMood(songId: string): { energy: number; pulse: number; bpm: number } | null {
     const rows = this.queryAll<{ energy: number; pulse: number; bpm: number }>(
       `SELECT m.energy, m.pulse, m.bpm
@@ -1331,6 +1434,34 @@ export class AuvaStore {
     }
     this.persistNow();
     return { restoredSongs, restoredPlaylists };
+  }
+
+  setPlaylistCover(playlistId: string, dataUrl: string | null): void {
+    this.exec('UPDATE playlist SET thumbnailUrl = ?, updatedAt = ? WHERE id = ?', [dataUrl, Date.now(), playlistId]);
+  }
+
+  deleteHistoryMatching(query: string): number {
+    const clean = query.trim().toLowerCase();
+    if (!clean) return 0;
+    const rows = this.queryAll<{ id: number; title: string; artistNames: string }>(
+      `SELECT pe.id, s.title, s.artistNames FROM play_event pe LEFT JOIN song s ON s.id = pe.songId`
+    );
+    let removed = 0;
+    for (const r of rows) {
+      if (`${r.title || ''} ${r.artistNames || ''}`.toLowerCase().includes(clean)) {
+        this.exec('DELETE FROM play_event WHERE id = ?', [r.id]);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  getDbSizeBytes(): number {
+    try {
+      return fs.existsSync(this.dbPath) ? fs.statSync(this.dbPath).size : 0;
+    } catch {
+      return 0;
+    }
   }
 }
 

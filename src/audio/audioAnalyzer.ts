@@ -1,7 +1,7 @@
 import type { ChordAnalysisResult, ChordSegment, LyricLine, SongMood, VibeBucket } from '@shared/types';
 
 /**
- * AuvaDesk On-Device Audio Analyzer (AuvalysChord + MoodBook + Reff Detector parity)
+ * AuvaDesk On-Device Audio Analyzer (Chord + MoodBook + Reff Detector)
  * - 12-pitch-class multi-octave Goertzel Chromagram
  * - Krumhansl-Schmuckler musical Key detection
  * - 24 Major/Minor chord template matching + Viterbi-like temporal smoothing

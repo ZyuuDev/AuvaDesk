@@ -357,3 +357,36 @@ export const IconLogin = ({ size, className }: IconProps) => (
   </svg>
 );
 
+export const IconDj = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <circle cx="8.5" cy="12" r="3" />
+    <circle cx="8.5" cy="12" r="0.8" fill="currentColor" />
+    <circle cx="15.5" cy="12" r="3" />
+    <circle cx="15.5" cy="12" r="0.8" fill="currentColor" />
+  </svg>
+);
+
+export const IconMini = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+    <rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" opacity="0.3" />
+    <rect x="11.5" y="11" width="7.5" height="6" rx="1.2" />
+  </svg>
+);
+
+export const IconStage = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <rect x="3" y="5" width="18" height="12" rx="2.2" />
+    <path d="M8 20h8M12 17v3M8.5 9.5l3 2.5-3 2.5V9.5Z" />
+  </svg>
+);
+
+export const IconLayers = ({ size, className }: IconProps) => (
+  <svg {...baseProps(size, className)}>
+    <path d="m12 4 8 4.5-8 4.5-8-4.5L12 4Z" />
+    <path d="m4 13 8 4.5 8-4.5" />
+    <path d="m4 17 8 4.5 8-4.5" />
+  </svg>
+);
+

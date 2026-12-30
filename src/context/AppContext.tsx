@@ -80,7 +80,7 @@ declare global {
   }
 }
 
-export type StageOverlay = 'none' | 'expanded' | 'ambient' | 'night' | 'recap';
+export type StageOverlay = 'none' | 'expanded' | 'stage' | 'ambient' | 'night' | 'screensaver' | 'recap';
 
 interface AppContextValue {
   settings: AppSettings;
@@ -209,9 +209,18 @@ interface AppContextValue {
   liveState: LiveRoomState;
   setLiveState: React.Dispatch<React.SetStateAction<LiveRoomState>>;
 
-  // Desktop Island
+  // Desktop Island & Floating Mini Player
   islandOpen: boolean;
   toggleDesktopIsland: () => Promise<void>;
+  miniPlayerOpen: boolean;
+  toggleMiniPlayer: () => Promise<void>;
+
+  // Audio Output Device Picker & Sleep Timer Extensions
+  audioOutputs: Array<{ deviceId: string; label: string }>;
+  refreshAudioOutputs: () => Promise<void>;
+  selectAudioOutput: (deviceId: string) => Promise<void>;
+  extendSleepTimer: (extraMin: number) => void;
+  setLyricsDirect: (rec: LyricsRecord) => void;
 
   // Routines
   routines: RoutineRule[];
@@ -281,7 +290,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [rightPanel, setRightPanel] = useState<RightPanelMode>('closed');
   const [overlay, setOverlay] = useState<StageOverlay>('none');
-  const [settingsSection, setSettingsSection] = useState<string>('account');
+  const [settingsSection, setSettingsSection] = useState<string>('look');
 
   const [homeFeed, setHomeFeed] = useState<HomeFeed | null>(null);
   const [homeLoading, setHomeLoading] = useState(true);
@@ -363,6 +372,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     messages: [],
   });
   const [islandOpen, setIslandOpen] = useState(false);
+  const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
+  const [islandNotice, setIslandNotice] = useState<string | null>(null);
+  const [audioOutputs, setAudioOutputs] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const prevOutputCountRef = useRef<number | null>(null);
   const [routines, setRoutines] = useState<RoutineRule[]>([]);
   const prefetchedIdRef = useRef<string | null>(null);
   const lastGuestSyncRef = useRef<number>(0);
@@ -580,10 +593,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIslandOpen(open);
   }, []);
 
-  const saveRoutines = useCallback(async (rules: RoutineRule[]) => {
+  const toggleMiniPlayer = useCallback(async () => {
     if (!window.auva) return;
-    const saved = await window.auva.saveRoutines(rules);
-    setRoutines(saved);
+    const open = await window.auva.toggleMiniPlayer();
+    setMiniPlayerOpen(open);
+  }, []);
+
+  const pushIslandNotice = useCallback((msg: string) => {
+    setIslandNotice(msg);
+    window.setTimeout(() => setIslandNotice((cur) => (cur === msg ? null : cur)), 3200);
+  }, []);
+
+  const refreshAudioOutputs = useCallback(async () => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const devs = await navigator.mediaDevices.enumerateDevices();
+      const outs = devs
+        .filter((d) => d.kind === 'audiooutput')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || (d.deviceId === 'default' ? 'Ikuti Windows (Default)' : `Perangkat Audio ${idx + 1}`),
+        }));
+      setAudioOutputs(outs);
+    } catch {}
   }, []);
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
@@ -594,16 +626,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     audioDsp.applyEq(next.eq);
   }, []);
 
-  // Apply theme, accent, typography, display scale, reduced motion to :root
+  const selectAudioOutput = useCallback(
+    async (deviceId: string) => {
+      await updateSettings({ audioOutputDeviceId: deviceId });
+      const ok = await audioDsp.setOutputDevice(deviceId);
+      const label = audioOutputs.find((d) => d.deviceId === deviceId)?.label || 'Perangkat Output';
+      if (ok) {
+        showToast(settingsRef.current.language === 'id' ? `Output audio: ${label}` : `Audio output: ${label}`);
+        pushIslandNotice(`Output: ${label}`);
+      }
+    },
+    [audioOutputs, pushIslandNotice, showToast, updateSettings]
+  );
+
+  const extendSleepTimer = useCallback((extraMin: number) => {
+    setSleepRemainingSec((prev) => (prev ?? 0) + extraMin * 60);
+    setSleepEndOfTrack(false);
+    showToast(settingsRef.current.language === 'id' ? `Timer tidur +${extraMin} menit.` : `Sleep timer +${extraMin} min.`);
+  }, [showToast]);
+
+  const setLyricsDirect = useCallback(async (rec: LyricsRecord) => {
+    setLyrics(rec);
+    setTranslatedLines([]);
+    const rawLines = rec.synced.length > 0 ? rec.synced.map((l) => l.text) : (rec.plain ?? '').split('\n');
+    if (window.auva && rawLines.length > 0) {
+      const rom = await window.auva.romanizeLinesWithScripts(rawLines, settingsRef.current.romanizeScripts);
+      setRomanizedLines(rom);
+    }
+  }, []);
+
+  const saveRoutines = useCallback(async (rules: RoutineRule[]) => {
+    if (!window.auva) return;
+    const saved = await window.auva.saveRoutines(rules);
+    setRoutines(saved);
+  }, []);
+
+  // Apply theme, accent, Liquid Glass, performance tier, bold text, typography, display scale to :root
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = settings.themeMode;
     root.dataset.accent = settings.accentPreset;
-    root.dataset.reducedMotion = settings.smoothMotion ? 'false' : 'true';
+    root.dataset.reducedMotion = settings.smoothMotion && settings.performanceTier !== 'saver' ? 'false' : 'true';
+    root.dataset.liquidGlass = settings.liquidGlass && settings.performanceTier !== 'saver' ? 'true' : 'false';
+    root.dataset.boldText = settings.boldText ? 'true' : 'false';
+    root.dataset.perf = settings.performanceTier || 'clear';
     root.lang = settings.language;
     root.style.setProperty('--font-sans', `'${settings.fontFamily}', 'Plus Jakarta Sans', system-ui, sans-serif`);
+    root.style.setProperty('--glass-blur', `${settings.glassBlurPx ?? 18}px`);
     root.style.fontSize = `${Math.round(14 * settings.displayScale)}px`;
-  }, [settings.themeMode, settings.accentPreset, settings.fontFamily, settings.displayScale, settings.smoothMotion, settings.language]);
+    if (settings.accentPreset === 'custom' && settings.customAccentHex && !settings.followCoverColor) {
+      const hex = settings.customAccentHex;
+      root.style.setProperty('--accent', hex);
+      root.style.setProperty('--accent-text', hex);
+      root.style.setProperty('--accent-soft', `${hex}26`);
+    }
+  }, [
+    settings.themeMode,
+    settings.accentPreset,
+    settings.customAccentHex,
+    settings.followCoverColor,
+    settings.liquidGlass,
+    settings.glassBlurPx,
+    settings.boldText,
+    settings.performanceTier,
+    settings.fontFamily,
+    settings.displayScale,
+    settings.smoothMotion,
+    settings.language,
+  ]);
 
   // Dynamic cover-reactive accent color (MaterialKolor-style)
   useEffect(() => {
@@ -658,7 +748,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setLyrics(rec);
       if (rec) {
         const rawLines = rec.synced.length > 0 ? rec.synced.map((l) => l.text) : (rec.plain ?? '').split('\n');
-        const rom = await window.auva.romanizeLines(rawLines);
+        const rom = await window.auva.romanizeLinesWithScripts(rawLines, settingsRef.current.romanizeScripts);
         if (lyricsRequestTokenRef.current !== reqToken) return;
         setRomanizedLines(rom);
 
@@ -737,7 +827,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [lyrics, showToast]);
 
-  // Real on-device Audio Chord + Key + BPM + Chorus Analysis (AuvalysChord parity)
+  // Real on-device Audio Chord + Key + BPM + Chorus Analysis
   const runChordAnalysis = useCallback(
     async (force = false): Promise<ChordAnalysisResult | null> => {
       const song = currentSongRef.current;
@@ -883,7 +973,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return out;
   }, []);
 
-  // Auvalys playWithRadio: start playing immediately, then populate mood/rhythm-matched anti-DJ radio tracks behind it
+  // Smart Radio: start playing immediately, then populate mood/rhythm-matched radio tracks behind it
   const playSongWithRadio = useCallback(
     async (song: Song) => {
       const token = ++radioRequestTokenRef.current;
@@ -952,7 +1042,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setQueueIndex(idx >= 0 ? idx : 0);
         await loadAndPlaySong(song);
       } else {
-        // Playing a single standalone song without explicit playlist context uses Auvalys-style Smart Radio
+        // Playing a single standalone song without explicit playlist context uses Smart Radio
         await playSongWithRadio(song);
       }
     },
@@ -1270,8 +1360,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? `Dihapus dari Disukai: ${song.title}`
             : `Removed from Liked: ${song.title}`
       );
+      if (res.liked && settingsRef.current.autoDownloadLiked && song.source === 'ytmusic') {
+        downloadSong(song).catch(() => {});
+      }
     },
-    [refreshLibrary, showToast]
+    [downloadSong, refreshLibrary, showToast]
   );
 
   const setSleepTimerMinutes = useCallback((minutes: number | 'end' | null) => {
@@ -1556,16 +1649,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [flushPlayEvent, playNext, showToast]);
 
-  // Sleep timer countdown tick with Auvalys gentle fade-out in final 10s
+  // Sleep timer countdown tick with 4 stop modes (fade, finish_fading, finish, cut) + 1-min Island notice
   useEffect(() => {
     if (sleepRemainingSec === null) return;
     const id = window.setInterval(() => {
       setSleepRemainingSec((prev) => {
         if (prev === null) return null;
-        if (settingsRef.current.sleepFadeOut && prev <= 10 && prev > 1) {
+        if (prev === 60) {
+          pushIslandNotice(settingsRef.current.language === 'id' ? 'Timer tidur sisa 1 menit' : 'Sleep timer: 1 min left');
+        }
+        const stopMode = settingsRef.current.sleepStopMode || (settingsRef.current.sleepFadeOut ? 'fade' : 'cut');
+        if (stopMode === 'fade' && prev <= 10 && prev > 1) {
           audioDsp.setFadeFactor(Math.max(0.05, prev / 10));
         }
         if (prev <= 1) {
+          if (stopMode === 'finish' || stopMode === 'finish_fading') {
+            setSleepEndOfTrack(true);
+            showToast(settingsRef.current.language === 'id' ? 'Musik berhenti setelah lagu ini selesai.' : 'Playback will stop after this track.');
+            return null;
+          }
           audioRef.current?.pause();
           audioDsp.setFadeFactor(1);
           setIsPlaying(false);
@@ -1576,9 +1678,86 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [sleepRemainingSec !== null, showToast]);
+  }, [sleepRemainingSec !== null, pushIslandNotice, showToast]);
 
-  // Live MoodBook audio feature learning while playing (Auvalys MoodBook parity)
+  // Scheduled Bedtime ("Jam Tidur") automatic stop check per day of week
+  useEffect(() => {
+    const bt = settings.bedtime;
+    if (!bt?.enabled) return;
+    const id = window.setInterval(() => {
+      if (!isPlaying) return;
+      const now = new Date();
+      const day = now.getDay();
+      const dateKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+      if (bt.skippedDate === dateKey || !bt.days.includes(day)) return;
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      if (hhmm === bt.timeHHMM) {
+        if (bt.stopMode === 'finish' || bt.stopMode === 'finish_fading') {
+          setSleepEndOfTrack(true);
+        } else {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+        }
+        showToast(settingsRef.current.language === 'id' ? `Jam tidur (${bt.timeHHMM}): musik dijeda.` : `Bedtime (${bt.timeHHMM}): playback paused.`);
+      }
+    }, 20000);
+    return () => window.clearInterval(id);
+  }, [settings.bedtime, isPlaying, showToast]);
+
+  // Headphone Unplug Auto-Pause + Audio Output Device enumeration
+  useEffect(() => {
+    refreshAudioOutputs();
+    if (!navigator.mediaDevices?.addEventListener) return;
+    const onDeviceChange = async () => {
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const outs = devs.filter((d) => d.kind === 'audiooutput');
+        const prev = prevOutputCountRef.current;
+        prevOutputCountRef.current = outs.length;
+        setAudioOutputs(
+          outs.map((d, idx) => ({
+            deviceId: d.deviceId,
+            label: d.label || (d.deviceId === 'default' ? 'Ikuti Windows (Default)' : `Perangkat Audio ${idx + 1}`),
+          }))
+        );
+        if (
+          prev !== null &&
+          outs.length < prev &&
+          settingsRef.current.pauseOnHeadphoneUnplug !== false &&
+          audioRef.current &&
+          !audioRef.current.paused
+        ) {
+          audioRef.current.pause();
+          setIsPlaying(false);
+          const msg = settingsRef.current.language === 'id' ? 'Headphone dicabut, lagu dijeda.' : 'Headphones unplugged, paused.';
+          showToast(msg);
+          pushIslandNotice(msg);
+        }
+      } catch {}
+    };
+    navigator.mediaDevices.addEventListener('devicechange', onDeviceChange);
+    return () => navigator.mediaDevices.removeEventListener('devicechange', onDeviceChange);
+  }, [pushIslandNotice, refreshAudioOutputs, showToast]);
+
+  // Idle Screensaver ("Layar Santai") trigger while music plays
+  useEffect(() => {
+    const mins = settings.idleScreensaverMin ?? 0;
+    if (!mins || mins <= 0 || !isPlaying || overlay !== 'none') return;
+    let timer = window.setTimeout(() => setOverlay('screensaver'), mins * 60_000);
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setOverlay('screensaver'), mins * 60_000);
+    };
+    window.addEventListener('mousemove', reset, { passive: true });
+    window.addEventListener('keydown', reset, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('mousemove', reset);
+      window.removeEventListener('keydown', reset);
+    };
+  }, [settings.idleScreensaverMin, isPlaying, overlay]);
+
+  // Live MoodBook audio feature learning while playing
   useEffect(() => {
     if (!isPlaying || !currentSong) return;
     const id = window.setInterval(() => {
@@ -1593,7 +1772,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, [isPlaying, currentSong?.id]);
 
-  // Queue Persistence (Auvalys QueueStore parity: remember queue & last track across app restarts)
+  // Queue Persistence: remember queue & last track across app restarts
   useEffect(() => {
     if (!bootstrappedRef.current || !window.auva || !settingsRef.current.restoreQueue || queue.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -1644,6 +1823,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setRightPanel((p) => (p === 'lyrics' ? 'closed' : 'lyrics'));
       } else if (e.key.toLowerCase() === 'q') {
         setRightPanel((p) => (p === 'queue' ? 'closed' : 'queue'));
+      } else if (e.key.toLowerCase() === 'p' && currentSongRef.current) {
+        setOverlay((ov) => (ov === 'stage' ? 'none' : 'stage'));
+      } else if (e.key.toLowerCase() === 't' && lyrics) {
+        runLyricsTranslation();
       } else if (e.key.toLowerCase() === 'm') {
         toggleMute();
       } else if (e.key === 'ArrowRight' && audioRef.current) {
@@ -1667,19 +1850,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTime, duration, isPlaying, queue, queueIndex]);
 
-  // Sync Desktop Island mini-window with current playback state
+  // Sync Desktop Island Pro & Floating Mini Player with live playback, lyrics, and spectrum
   useEffect(() => {
-    if (!islandOpen || !window.auva) return;
+    if ((!islandOpen && !miniPlayerOpen) || !window.auva) return;
     const accentHex = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#d97736';
-    window.auva.updateDesktopIsland({
+    const synced = lyrics?.synced ?? [];
+    const ms = currentTime * 1000 + (lyrics?.timingShiftMs ?? 0);
+    let activeLyr = '';
+    let nextLyr = '';
+    for (let i = 0; i < synced.length; i++) {
+      if (ms >= synced[i].timeMs) {
+        activeLyr = synced[i].text;
+        nextLyr = synced[i + 1]?.text || '';
+      } else break;
+    }
+    const payload = {
       title: currentSong?.title || 'AuvaDesk',
       artist: currentSong?.artistNames || '',
       thumbnailUrl: currentSong?.thumbnailUrl || null,
       isPlaying,
       progress: duration > 0 ? Math.min(1, currentTime / duration) : 0,
+      currentSec: currentTime,
+      durationSec: duration || currentSong?.durationSec || 0,
       accentHex,
-    });
-  }, [islandOpen, currentSong, isPlaying, Math.floor(currentTime), duration, settings.accentPreset]);
+      lyricLine: activeLyr,
+      lyricNext: nextLyr,
+      volumePct: volume,
+      liked: currentSong ? likedSongs.some((s) => s.id === currentSong.id) : false,
+      shuffle,
+      repeat,
+      spectrum: isPlaying ? audioDsp.getSpectrumBars(5) : [0.1, 0.1, 0.1, 0.1, 0.1],
+      notice: islandNotice,
+      config: settings.islandConfig,
+      miniConfig: settings.miniPlayerConfig,
+    };
+    if (islandOpen) window.auva.updateDesktopIsland(payload);
+    if (miniPlayerOpen) window.auva.updateMiniPlayer(payload);
+  }, [
+    islandOpen,
+    miniPlayerOpen,
+    currentSong,
+    isPlaying,
+    Math.floor(currentTime),
+    duration,
+    volume,
+    likedSongs.length,
+    shuffle,
+    repeat,
+    lyrics,
+    islandNotice,
+    settings.accentPreset,
+    settings.islandConfig,
+    settings.miniPlayerConfig,
+  ]);
 
   // Broadcast playback to LAN Dengar Bersama guests when hosting
   useEffect(() => {
@@ -1755,10 +1978,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
     });
     const offLive = window.auva.onLiveStateChanged(setLiveState);
-    const offIsland = window.auva.onIslandCommand((cmd) => {
+    const handleFloatingCmd = (cmd: string) => {
       if (cmd === 'toggle') togglePlay();
       else if (cmd === 'next') playNext();
       else if (cmd === 'prev') playPrev();
+      else if (cmd === 'like' && currentSongRef.current) toggleLike(currentSongRef.current);
+      else if (cmd === 'shuffle') toggleShuffle();
+      else if (cmd === 'repeat') cycleRepeat();
+      else if (cmd === 'vol_up') setVolumePct(Math.min(100, volumeRef.current + 5));
+      else if (cmd === 'vol_down') setVolumePct(Math.max(0, volumeRef.current - 5));
+      else if (cmd === 'seek_fwd' && audioRef.current) seekTo((audioRef.current.currentTime || 0) + 5);
+      else if (cmd === 'seek_back' && audioRef.current) seekTo(Math.max(0, (audioRef.current.currentTime || 0) - 5));
+      else if (cmd === 'morph_mini') {
+        setIslandOpen(false);
+        setMiniPlayerOpen(true);
+      } else if (cmd === 'morph_island') {
+        setMiniPlayerOpen(false);
+        setIslandOpen(true);
+      }
+    };
+    const offIsland = window.auva.onIslandCommand(handleFloatingCmd);
+    const offMini = window.auva.onMiniPlayerCommand(handleFloatingCmd);
+    const offMedia = window.auva.onGlobalMediaCommand((cmd) => {
+      if (cmd === 'toggle') togglePlay();
+      else if (cmd === 'next') playNext();
+      else if (cmd === 'prev') playPrev();
+      else if (cmd === 'island') window.auva.isDesktopIslandOpen().then(setIslandOpen);
+      else if (cmd === 'mini') window.auva.isMiniPlayerOpen().then(setMiniPlayerOpen);
+    });
+    const offPower = window.auva.onPowerStatus((ev) => {
+      pushIslandNotice(ev.notice);
+      if (ev.onBattery && settingsRef.current.autoBatterySaver && settingsRef.current.performanceTier === 'clear') {
+        updateSettings({ performanceTier: 'balanced' });
+      }
     });
     const offStreamUpgraded = window.auva.onStreamUpgraded(async (songId) => {
       const audio = audioRef.current;
@@ -1797,11 +2049,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       if (bootstrappedRef.current) return;
       bootstrappedRef.current = true;
-      const [loaded, acct, rts, isOpen, upd, blockedList, savedQ] = await Promise.all([
+      const [loaded, acct, rts, isOpen, miniOpen, upd, blockedList, savedQ] = await Promise.all([
         window.auva.getSettings(),
         window.auva.getYtAccount(),
         window.auva.getRoutines(),
         window.auva.isDesktopIslandOpen(),
+        window.auva.isMiniPlayerOpen(),
         window.auva.getUpdateState(),
         window.auva.getBlockedSongIds(),
         window.auva.getQueueState(),
@@ -1810,10 +2063,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setYtAccount(acct);
       setRoutines(rts);
       setIslandOpen(isOpen);
+      setMiniPlayerOpen(miniOpen);
       setUpdateState(upd);
       setBlockedIds(blockedList);
       audioDsp.applyEq(loaded.eq);
       audioDsp.setVolume(0.85);
+      if (loaded.audioOutputDeviceId && loaded.audioOutputDeviceId !== 'default') {
+        audioDsp.setOutputDevice(loaded.audioOutputDeviceId).catch(() => {});
+      }
       await Promise.all([refreshLibrary(), refreshStats(), refreshHome(), refreshDownloads()]);
 
       const openRule = rts.find((r) => r.enabled && r.trigger === 'on_open');
@@ -1833,7 +2090,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } else if (loaded.restoreQueue && savedQ && savedQ.queue.length > 0 && queueRef.current.length === 0) {
-        // Restore last queue & active song paused cleanly (Auvalys QueueStore)
+        // Restore last queue & active song paused cleanly
         const safeIdx = Math.max(0, Math.min(savedQ.queue.length - 1, savedQ.queueIndex));
         const active = savedQ.queue[safeIdx];
         setQueue(savedQ.queue);
@@ -1865,6 +2122,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       offDl();
       offLive();
       offIsland();
+      offMini();
+      offMedia();
+      offPower();
       offStreamUpgraded();
     };
   }, [playNext, playPrev, refreshDownloads, refreshHome, refreshLibrary, refreshStats, togglePlay]);
@@ -1975,6 +2235,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setLiveState,
         islandOpen,
         toggleDesktopIsland,
+        miniPlayerOpen,
+        toggleMiniPlayer,
+        audioOutputs,
+        refreshAudioOutputs,
+        selectAudioOutput,
+        extendSleepTimer,
+        setLyricsDirect,
         routines,
         saveRoutines,
       }}

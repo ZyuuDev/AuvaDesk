@@ -5,6 +5,7 @@ import { PlayerBar } from './components/PlayerBar';
 import { RightDrawer } from './components/RightDrawer';
 import { Sidebar } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
+import { DjStudioView } from './views/DjStudioView';
 import { EqView } from './views/EqView';
 import { HomeView } from './views/HomeView';
 import { LibraryView } from './views/LibraryView';
@@ -83,6 +84,7 @@ function Shell() {
           )}
           {activeTab === 'you' && <YouView />}
           {activeTab === 'eq' && <EqView />}
+          {activeTab === 'dj' && <DjStudioView />}
           {activeTab === 'studio' && <StudioView />}
           {activeTab === 'social' && <SocialView />}
           {activeTab === 'rilis' && <RilisView />}

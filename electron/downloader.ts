@@ -24,6 +24,71 @@ export class OfflineDownloader {
     return this.downloadsDir;
   }
 
+  setDownloadsDir(nextDir: string): void {
+    fs.mkdirSync(nextDir, { recursive: true });
+    this.downloadsDir = nextDir;
+  }
+
+  getTotalDownloadsBytes(): number {
+    let total = 0;
+    for (const d of this.store.getAllDownloads()) {
+      if (d.filePath && fs.existsSync(d.filePath)) {
+        try {
+          total += fs.statSync(d.filePath).size;
+        } catch {}
+      }
+    }
+    return total;
+  }
+
+  clearRarelyPlayedDownloads(maxAgeDays = 30): number {
+    const cutoff = Date.now() - maxAgeDays * 86400_000;
+    let removed = 0;
+    for (const d of this.store.getAllDownloads()) {
+      const doneAt = d.doneAt || d.createdAt || 0;
+      if (doneAt > 0 && doneAt < cutoff) {
+        this.deleteDownload(d.songId);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  async saveAudioCopies(
+    songs: Song[],
+    destDir: string,
+    format: 'm4a' | 'opus'
+  ): Promise<{ saved: number; folder: string }> {
+    fs.mkdirSync(destDir, { recursive: true });
+    let saved = 0;
+    for (const song of songs) {
+      try {
+        const cleanName = `${song.artistNames || 'AuvaDesk'} - ${song.title}`
+          .replace(/[\\/:*?"<>|]/g, '_')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 110);
+        let srcPath = this.getDownloadedFilePath(song.id);
+        if (!srcPath && song.source === 'local' && song.localPath && fs.existsSync(song.localPath)) {
+          srcPath = song.localPath;
+        }
+        if (!srcPath) {
+          const item = await this.downloadSong(song);
+          if (item.state === 'done' && item.filePath) srcPath = item.filePath;
+        }
+        if (!srcPath || !fs.existsSync(srcPath)) continue;
+        const srcExt = path.extname(srcPath).slice(1) || format;
+        const targetExt = format === 'opus' && srcExt === 'webm' ? 'opus' : srcExt;
+        const targetPath = path.join(destDir, `${cleanName}.${targetExt}`);
+        fs.copyFileSync(srcPath, targetPath);
+        saved++;
+      } catch {
+        // Continue remaining tracks
+      }
+    }
+    return { saved, folder: destDir };
+  }
+
   getDownloadedFilePath(songId: string): string | null {
     const rec = this.store.getDownloadBySongId(songId);
     if (rec && rec.state === 'done' && rec.filePath && fs.existsSync(rec.filePath)) {

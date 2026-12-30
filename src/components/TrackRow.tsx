@@ -52,7 +52,7 @@ export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
     if (isCurrent) {
       togglePlay();
     } else {
-      // When queueContext is omitted (Search, Quick Picks, Charts), playSong uses Auvalys Smart Radio!
+      // When queueContext is omitted (Search, Quick Picks, Charts), playSong uses Smart Radio!
       playSong(song, queueContext);
     }
   };

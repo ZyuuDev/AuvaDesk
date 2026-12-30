@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ShelfItem, Song, TebakScoreEntry } from '@shared/types';
 import { useApp } from '../context/AppContext';
-import { IconCheck, IconNote, IconPlay, IconUsers } from '../components/Icons';
+import { IconCheck, IconNote, IconPin, IconPlay, IconUsers } from '../components/Icons';
 
 type SocialTab = 'tebak' | 'live' | 'titik';
+type QuizSource = 'all' | 'top' | 'liked' | 'charts';
 
 interface QuizRound {
   answer: Song;
@@ -96,6 +97,7 @@ export function SocialView() {
     isPlaying,
     currentTime,
     togglePlay,
+    playSong,
     ytAccount,
     liveState,
     setLiveState,
@@ -107,9 +109,12 @@ export function SocialView() {
   const isId = settings.language === 'id';
   const [tab, setTab] = useState<SocialTab>('tebak');
 
-  // ---- Tebak Lagu state ----
+  // ---- Tebak Lagu 2.0 state ----
   const [extraPool, setExtraPool] = useState<Song[]>([]);
   const [fetchingPool, setFetchingPool] = useState(false);
+  const [clipModeSec, setClipModeSec] = useState<1 | 10>(10);
+  const [totalRoundsCfg, setTotalRoundsCfg] = useState<5 | 10>(10);
+  const [quizSource, setQuizSource] = useState<QuizSource>('all');
   const [rounds, setRounds] = useState<QuizRound[]>([]);
   const [roundIdx, setRoundIdx] = useState(0);
   const [quizPhase, setQuizPhase] = useState<'idle' | 'loading' | 'playing' | 'answered' | 'done'>('idle');
@@ -125,8 +130,9 @@ export function SocialView() {
   const quizAudioRef = useRef<HTMLAudioElement | null>(null);
   const roundStartRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
+  const clipStopTimerRef = useRef<number | null>(null);
 
-  // ---- Dengar Bersama (LAN Live Room) state ----
+  // ---- Dengar Bersama 2.0 (LAN Live Room) state ----
   const displayName = ytAccount.name || settings.profileName?.trim() || '';
   const [hostName, setHostName] = useState(displayName || 'Host AuvaDesk');
   const [guestName, setGuestName] = useState(displayName || 'Teman AuvaDesk');
@@ -134,6 +140,7 @@ export function SocialView() {
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [chatText, setChatText] = useState('');
+  const [requestSongId, setRequestSongId] = useState('');
 
   // ---- Titik Temu state ----
   const [friendCodeInput, setFriendCodeInput] = useState('');
@@ -141,7 +148,6 @@ export function SocialView() {
   const [matchError, setMatchError] = useState<string | null>(null);
   const [creatingBlend, setCreatingBlend] = useState(false);
 
-  // Load saved Tebak Lagu leaderboard & live room state
   useEffect(() => {
     window.auva?.getTebakScores().then(setScoreHistory).catch(() => {});
     window.auva?.getLiveState().then(setLiveState).catch(() => {});
@@ -155,11 +161,14 @@ export function SocialView() {
     }
   }, [ytAccount.name, settings.profileName]);
 
-  // Cleanup quiz audio on unmount or tab change
   const stopQuizAudio = () => {
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (clipStopTimerRef.current) {
+      window.clearTimeout(clipStopTimerRef.current);
+      clipStopTimerRef.current = null;
     }
     if (quizAudioRef.current) {
       quizAudioRef.current.pause();
@@ -172,25 +181,39 @@ export function SocialView() {
     return () => stopQuizAudio();
   }, [tab]);
 
-  // Pool of unique candidate songs for Tebak Lagu
+  const chartSongs = useMemo(() => {
+    const out: Song[] = [];
+    if (homeFeed) {
+      for (const sec of homeFeed.sections) {
+        for (const it of sec.items) {
+          if (it.kind === 'song') out.push(shelfToSong(it));
+        }
+      }
+    }
+    return out;
+  }, [homeFeed]);
+
   const candidatePool = useMemo(() => {
     const map = new Map<string, Song>();
     const push = (s: Song) => {
       if (s.id && s.title && !map.has(s.id)) map.set(s.id, s);
     };
-    likedSongs.forEach(push);
-    allSongs.forEach(push);
-    localSongs.forEach(push);
-    extraPool.forEach(push);
-    if (homeFeed) {
-      for (const sec of homeFeed.sections) {
-        for (const it of sec.items) {
-          if (it.kind === 'song') push(shelfToSong(it));
-        }
-      }
+    if (quizSource === 'top') {
+      (stats?.topSongs ?? []).forEach((t) => push(t.song));
+    } else if (quizSource === 'liked') {
+      likedSongs.forEach(push);
+    } else if (quizSource === 'charts') {
+      chartSongs.forEach(push);
+      extraPool.forEach(push);
+    } else {
+      likedSongs.forEach(push);
+      allSongs.forEach(push);
+      localSongs.forEach(push);
+      extraPool.forEach(push);
+      chartSongs.forEach(push);
     }
     return Array.from(map.values());
-  }, [likedSongs, allSongs, localSongs, extraPool, homeFeed]);
+  }, [quizSource, stats?.topSongs, likedSongs, allSongs, localSongs, extraPool, chartSongs]);
 
   const loadStarterPool = async () => {
     if (!window.auva) return;
@@ -199,7 +222,7 @@ export function SocialView() {
     try {
       const res = await window.auva.searchMusic(isId ? 'lagu pop indonesia populer' : 'top pop hits');
       if (res.songs.length > 0) {
-        setExtraPool(res.songs.slice(0, 16));
+        setExtraPool(res.songs.slice(0, 20));
       } else {
         setQuizError(res.error || (isId ? 'Tidak dapat mengambil daftar lagu saat ini.' : 'Could not load songs right now.'));
       }
@@ -219,10 +242,7 @@ export function SocialView() {
     setQuizPhase('loading');
     setTimeLeft(10);
 
-    // Pause main music playback so quiz snippet is clear
-    if (isPlaying) {
-      togglePlay().catch(() => {});
-    }
+    if (isPlaying) togglePlay().catch(() => {});
 
     try {
       const info = await window.auva.resolveStream(current.answer.id, settings.audioQuality);
@@ -254,16 +274,21 @@ export function SocialView() {
       });
 
       const dur = Number.isFinite(audio.duration) && audio.duration > 30 ? audio.duration : info.durationSec ?? 120;
-      const offset = Math.max(5, Math.min(Math.max(5, dur - 14), 15 + Math.floor(Math.random() * 25)));
+      const offset = Math.max(5, Math.min(Math.max(5, dur - 14), 22 + Math.floor(Math.random() * 30)));
       try {
         audio.currentTime = offset;
-      } catch {
-        // Ignore seek failure before range ready
-      }
+      } catch {}
 
       await audio.play();
       setQuizPhase('playing');
       roundStartRef.current = Date.now();
+
+      // In 1-second Hardcore Mode, stop the audio after 1.1s while still allowing user to answer!
+      if (clipModeSec === 1) {
+        clipStopTimerRef.current = window.setTimeout(() => {
+          quizAudioRef.current?.pause();
+        }, 1100);
+      }
 
       timerRef.current = window.setInterval(() => {
         setTimeLeft((prev) => {
@@ -288,7 +313,7 @@ export function SocialView() {
   const startQuiz = async () => {
     if (candidatePool.length < 4) return;
     const shuffled = shuffleArr(candidatePool);
-    const total = Math.min(5, shuffled.length);
+    const total = Math.min(totalRoundsCfg, shuffled.length);
     const built: QuizRound[] = [];
     for (let i = 0; i < total; i++) {
       const answer = shuffled[i];
@@ -309,7 +334,8 @@ export function SocialView() {
   const submitAnswer = (picked: Song) => {
     if (quizPhase !== 'playing' && quizPhase !== 'loading') return;
     stopQuizAudio();
-    const elapsedSec = Math.min(10, Math.max(0.4, (Date.now() - roundStartRef.current) / 1000));
+    const rawElapsed = (Date.now() - roundStartRef.current) / 1000;
+    const elapsedSec = Math.min(10, Math.max(0.1, rawElapsed));
     const current = rounds[roundIdx];
     const correct = current && picked.id === current.answer.id;
 
@@ -319,8 +345,10 @@ export function SocialView() {
 
     if (correct) {
       const nextStreak = streak + 1;
-      const bonus = Math.max(10, Math.round((10 - elapsedSec) * 10)) + 100;
-      setScore((s) => s + bonus);
+      // Speed bonus (+50 max, anti-guess guard if < 0.3s)
+      const speedBonus = rawElapsed < 0.3 ? 0 : Math.max(0, Math.round((1 - elapsedSec / 10) * 50));
+      const modeBonus = clipModeSec === 1 ? 50 : 0;
+      setScore((s) => s + 100 + speedBonus + modeBonus);
       setStreak(nextStreak);
       setBestStreak((b) => Math.max(b, nextStreak));
     } else {
@@ -348,7 +376,15 @@ export function SocialView() {
     }
   };
 
-  // ---- Dengar Bersama handlers ----
+  const shareChallengeSummary = () => {
+    const txt = isId
+      ? `Tantangan Tebak Lagu AuvaDesk (${clipModeSec} detik, ${rounds.length} ronde)! Skor: ${score} pts, Streak terbaik: ${bestStreak}. Coba kalahkan di AuvaDesk!`
+      : `AuvaDesk Guess the Song Challenge (${clipModeSec}s mode, ${rounds.length} rounds)! Score: ${score} pts, Best streak: ${bestStreak}. Beat my score!`;
+    navigator.clipboard.writeText(txt);
+    showToast(isId ? 'Tantangan disalin ke papan klip!' : 'Challenge copied to clipboard!');
+  };
+
+  // ---- Dengar Bersama 2.0 handlers ----
   const handleHostRoom = async () => {
     if (!window.auva) return;
     setLiveBusy(true);
@@ -402,6 +438,24 @@ export function SocialView() {
     await window.auva.sendLiveChat(msg);
   };
 
+  const handleRequestSong = async () => {
+    const song = candidatePool.find((s) => s.id === requestSongId);
+    if (!song || !window.auva) return;
+    const res = await window.auva.requestLiveSong(song);
+    if (res.ok) showToast(isId ? `Permintaan lagu "${song.title}" dikirim.` : `Requested "${song.title}".`);
+    else if (res.error) showToast(res.error);
+  };
+
+  const handleVoteSkip = async () => {
+    if (!window.auva) return;
+    const res = await window.auva.voteSkipLiveSong();
+    showToast(
+      res.skipped
+        ? isId ? 'Vote tercapai! Lagu dilewati.' : 'Vote passed! Skipping track.'
+        : isId ? `Vote lewati: ${res.votes}/${res.needed}` : `Skip votes: ${res.votes}/${res.needed}`
+    );
+  };
+
   // ---- Titik Temu calculations ----
   const mySnapshot = useMemo<TasteSnapshot>(() => {
     let peakHour: number | null = null;
@@ -437,7 +491,7 @@ export function SocialView() {
         durationSec: s.durationSec,
       })),
     };
-  }, [stats, likedSongs, allSongs, ytAccount.name]);
+  }, [stats, likedSongs, allSongs, ytAccount.name, settings.profileName]);
 
   const myTasteCode = useMemo(() => encodeTaste(mySnapshot), [mySnapshot]);
 
@@ -487,7 +541,6 @@ export function SocialView() {
 
     const rawPct = Math.round(Math.min(100, (artistRatio * 0.6 + songRatio * 0.25 + hourBonus) * 100));
 
-    // Merge alternating songs from both users into a real playable Blend playlist
     const seen = new Set<string>();
     const blendSongs: Song[] = [];
     const maxLen = Math.max(mySnapshot.songs.length, friend.songs.length);
@@ -542,6 +595,7 @@ export function SocialView() {
   };
 
   const currentRound = rounds[roundIdx];
+  const pinnedMsg = liveState.messages.find((m) => m.pinned);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -550,49 +604,35 @@ export function SocialView() {
           <h1 className="display-title">{isId ? 'Sosial & Game' : 'Social & Games'}</h1>
           <p className="page-subtitle">
             {isId
-              ? 'Main Tebak Lagu dari pustakamu, Dengar Bersama lewat jaringan lokal, dan cocokkan selera di Titik Temu.'
-              : 'Play Guess the Song from your library, host a local LAN Listen Together room, and blend tastes.'}
+              ? 'Tebak Lagu 1 detik & 10 detik, Dengar Bersama LAN 2.0 (request lagu & vote skip), serta Titik Temu.'
+              : '1-second & 10-second Guess the Song, LAN Listen Together 2.0 (requests & vote-skip), and Taste Blend.'}
           </p>
         </div>
       </header>
 
       <div className="tab-bar" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'tebak'}
-          className={`tab-btn${tab === 'tebak' ? ' active' : ''}`}
-          onClick={() => setTab('tebak')}
-        >
-          {isId ? 'Tebak Lagu' : 'Guess the Song'}
+        <button type="button" role="tab" aria-selected={tab === 'tebak'} className={`tab-btn${tab === 'tebak' ? ' active' : ''}`} onClick={() => setTab('tebak')}>
+          {isId ? 'Tebak Lagu 2.0' : 'Guess the Song 2.0'}
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'live'}
-          className={`tab-btn${tab === 'live' ? ' active' : ''}`}
-          onClick={() => setTab('live')}
-        >
+        <button type="button" role="tab" aria-selected={tab === 'live'} className={`tab-btn${tab === 'live' ? ' active' : ''}`} onClick={() => setTab('live')}>
           {isId ? 'Dengar Bersama' : 'Listen Together'}
           {liveState.role !== 'idle' ? ' (Live)' : ''}
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'titik'}
-          className={`tab-btn${tab === 'titik' ? ' active' : ''}`}
-          onClick={() => setTab('titik')}
-        >
+        <button type="button" role="tab" aria-selected={tab === 'titik'} className={`tab-btn${tab === 'titik' ? ' active' : ''}`} onClick={() => setTab('titik')}>
           {isId ? 'Titik Temu' : 'Taste Blend'}
         </button>
       </div>
 
-      {/* ---- TAB 1: TEBAK LAGU ---- */}
+      {/* ---- TAB 1: TEBAK LAGU 2.0 ---- */}
       {tab === 'tebak' && (
         <div className="eq-layout">
           <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div className="section-head">
-              <h2 className="section-title">{isId ? 'Kuis Audio 10 Detik' : '10-Second Audio Quiz'}</h2>
+            <div className="section-header" style={{ marginBottom: 0 }}>
+              <h2 className="section-title">
+                {clipModeSec === 1
+                  ? isId ? 'Kuis Audio Kilat (1 Detik)' : '1-Second Blitz Quiz'
+                  : isId ? 'Kuis Audio Klasik (10 Detik)' : '10-Second Classic Quiz'}
+              </h2>
               <span className="tanya-meta-chip">
                 {candidatePool.length} {isId ? 'lagu siap' : 'songs ready'}
               </span>
@@ -602,43 +642,49 @@ export function SocialView() {
               <div className="state-box" style={{ background: 'var(--bg-recessed)' }}>
                 <IconNote size={30} />
                 <h3 className="state-title">{isId ? 'Uji Telinga Musikmu' : 'Test Your Music Ear'}</h3>
-                <p className="state-body">
-                  {isId
-                    ? 'AuvaDesk akan memutar potongan 10 detik dari pustaka atau tangga lagu. Jawab cepat untuk poin bonus dan streak.'
-                    : 'AuvaDesk plays a real 10-second audio clip from your library or charts. Answer quickly for bonus points and streaks.'}
-                </p>
+
+                {/* Mode, Rounds, Source Pickers */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', maxWidth: 440, alignItems: 'center' }}>
+                  <div className="preset-chips" style={{ justifyContent: 'center' }}>
+                    <button type="button" className={`preset-chip${clipModeSec === 1 ? ' active' : ''}`} onClick={() => setClipModeSec(1)}>
+                      {isId ? 'Mode 1 Detik (+50 bonus)' : '1-Sec Blitz (+50)'}
+                    </button>
+                    <button type="button" className={`preset-chip${clipModeSec === 10 ? ' active' : ''}`} onClick={() => setClipModeSec(10)}>
+                      {isId ? 'Mode 10 Detik' : '10-Sec Classic'}
+                    </button>
+                    <button type="button" className={`preset-chip${totalRoundsCfg === 5 ? ' active' : ''}`} onClick={() => setTotalRoundsCfg(5)}>
+                      5 {isId ? 'Ronde' : 'Rounds'}
+                    </button>
+                    <button type="button" className={`preset-chip${totalRoundsCfg === 10 ? ' active' : ''}`} onClick={() => setTotalRoundsCfg(10)}>
+                      10 {isId ? 'Ronde' : 'Rounds'}
+                    </button>
+                  </div>
+
+                  <div className="preset-chips" style={{ justifyContent: 'center' }}>
+                    {(
+                      [
+                        ['all', isId ? 'Semua' : 'All'],
+                        ['top', isId ? 'Sering diputar' : 'Most played'],
+                        ['liked', isId ? 'Disukai' : 'Liked'],
+                        ['charts', isId ? 'Tangga lagu' : 'Charts'],
+                      ] as Array<[QuizSource, string]>
+                    ).map(([src, lbl]) => (
+                      <button key={src} type="button" className={`preset-chip${quizSource === src ? ' active' : ''}`} onClick={() => setQuizSource(src)}>
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {quizError && <div className="banner-error">{quizError}</div>}
                 <div className="form-row" style={{ justifyContent: 'center', marginTop: 6 }}>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={candidatePool.length < 4}
-                    onClick={startQuiz}
-                  >
-                    <IconPlay size={15} /> {isId ? 'Mulai 5 Ronde' : 'Start 5 Rounds'}
+                  <button type="button" className="btn-primary" disabled={candidatePool.length < 4} onClick={startQuiz}>
+                    <IconPlay size={15} /> {isId ? `Mulai ${totalRoundsCfg} Ronde` : `Start ${totalRoundsCfg} Rounds`}
                   </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={fetchingPool}
-                    onClick={loadStarterPool}
-                  >
-                    {fetchingPool
-                      ? isId
-                        ? 'Memuat lagu...'
-                        : 'Loading songs...'
-                      : isId
-                        ? 'Tambah Lagu Populer'
-                        : 'Load Popular Songs'}
+                  <button type="button" className="btn-secondary" disabled={fetchingPool} onClick={loadStarterPool}>
+                    {fetchingPool ? (isId ? 'Memuat...' : 'Loading...') : isId ? 'Tambah Lagu Populer' : 'Load Popular Songs'}
                   </button>
                 </div>
-                {candidatePool.length < 4 && (
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    {isId
-                      ? 'Minimal butuh 4 lagu di pustaka atau klik "Tambah Lagu Populer" di atas.'
-                      : 'Needs at least 4 songs in your library, or click "Load Popular Songs" above.'}
-                  </div>
-                )}
               </div>
             )}
 
@@ -646,20 +692,15 @@ export function SocialView() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   <span className="tanya-meta-chip">
-                    {isId ? 'Ronde' : 'Round'} {roundIdx + 1} / {rounds.length}
+                    {isId ? 'Ronde' : 'Round'} {roundIdx + 1} / {rounds.length} · {clipModeSec}s
                   </span>
                   <div style={{ display: 'flex', gap: 12, fontFamily: 'var(--font-mono)', fontSize: 13 }}>
-                    <span>
-                      {isId ? 'Skor' : 'Score'}: <strong>{score}</strong>
-                    </span>
-                    <span>
-                      Streak: <strong>{streak}</strong>
-                    </span>
+                    <span>{isId ? 'Skor' : 'Score'}: <strong>{score}</strong></span>
+                    <span>Streak: <strong>{streak}</strong></span>
                     <span style={{ color: timeLeft <= 3 ? '#e25563' : 'var(--accent-text)' }}>{timeLeft}s</span>
                   </div>
                 </div>
 
-                {/* Progress countdown bar */}
                 <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-recessed)', overflow: 'hidden' }}>
                   <div
                     style={{
@@ -676,29 +717,18 @@ export function SocialView() {
                 )}
                 {quizError && <div className="banner-error">{quizError}</div>}
 
-                {/* Answer reveal artwork after answering */}
                 {quizPhase === 'answered' && (
                   <div className="panel-card" style={{ background: 'var(--bg-recessed)', display: 'flex', alignItems: 'center', gap: 14, padding: 14 }}>
                     {currentRound.answer.thumbnailUrl && (
-                      <img
-                        src={currentRound.answer.thumbnailUrl}
-                        alt=""
-                        style={{ width: 56, height: 56, borderRadius: 10, objectFit: 'cover' }}
-                      />
+                      <img src={currentRound.answer.thumbnailUrl} alt="" style={{ width: 56, height: 56, borderRadius: 10, objectFit: 'cover' }} />
                     )}
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ fontSize: 12, color: selectedId === currentRound.answer.id ? '#34d399' : '#e25563', fontWeight: 700 }}>
                         {selectedId === currentRound.answer.id
-                          ? isId
-                            ? 'Jawaban Benar!'
-                            : 'Correct!'
+                          ? isId ? 'Jawaban Benar!' : 'Correct!'
                           : selectedId === '__timeout__'
-                            ? isId
-                              ? 'Waktu Habis'
-                              : 'Time Up'
-                            : isId
-                              ? 'Kurang Tepat'
-                              : 'Incorrect'}
+                            ? isId ? 'Waktu Habis' : 'Time Up'
+                            : isId ? 'Kurang Tepat' : 'Incorrect'}
                       </div>
                       <div style={{ fontWeight: 700, fontSize: 15 }}>{currentRound.answer.title}</div>
                       <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{currentRound.answer.artistNames}</div>
@@ -761,18 +791,15 @@ export function SocialView() {
 
             {quizPhase === 'done' && (
               <div className="state-box" style={{ background: 'var(--bg-recessed)' }}>
-                <div style={{ fontSize: 12, color: 'var(--accent-text)', fontWeight: 700 }}>
-                  {isId ? 'PERMAINAN SELESAI' : 'GAME COMPLETE'}
-                </div>
+                <div style={{ fontSize: 12, color: 'var(--accent-text)', fontWeight: 700 }}>{isId ? 'PERMAINAN SELESAI' : 'GAME COMPLETE'}</div>
                 <div style={{ fontFamily: 'var(--font-display)', fontSize: 42 }}>{score}</div>
                 <p className="state-body">
-                  {isId
-                    ? `Streak terbaik: ${bestStreak} dari ${rounds.length} ronde. Skor telah disimpan ke riwayat.`
-                    : `Best streak: ${bestStreak} of ${rounds.length} rounds. Score saved to history.`}
+                  {isId ? `Streak terbaik: ${bestStreak} dari ${rounds.length} ronde (${clipModeSec}s mode).` : `Best streak: ${bestStreak}/${rounds.length}.`}
                 </p>
-                <button type="button" className="btn-primary" onClick={startQuiz}>
-                  {isId ? 'Main Lagi' : 'Play Again'}
-                </button>
+                <div className="form-row">
+                  <button type="button" className="btn-primary" onClick={startQuiz}>{isId ? 'Main Lagi' : 'Play Again'}</button>
+                  <button type="button" className="btn-secondary" onClick={shareChallengeSummary}>{isId ? 'Salin Tantangan Teman' : 'Copy Friend Challenge'}</button>
+                </div>
               </div>
             )}
           </section>
@@ -781,9 +808,7 @@ export function SocialView() {
             <h2 className="section-title">{isId ? 'Riwayat Skor Tebak Lagu' : 'Guess the Song Leaderboard'}</h2>
             {scoreHistory.length === 0 ? (
               <p className="state-body" style={{ textAlign: 'left' }}>
-                {isId
-                  ? 'Belum ada skor tersimpan. Selesaikan satu permainan untuk mencatat rekormu.'
-                  : 'No saved scores yet. Finish a game to record your personal best.'}
+                {isId ? 'Belum ada skor tersimpan.' : 'No saved scores yet.'}
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -809,9 +834,7 @@ export function SocialView() {
                         </div>
                       </div>
                     </div>
-                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                      {new Date(entry.playedAt).toLocaleDateString()}
-                    </span>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{new Date(entry.playedAt).toLocaleDateString()}</span>
                   </div>
                 ))}
               </div>
@@ -820,7 +843,7 @@ export function SocialView() {
         </div>
       )}
 
-      {/* ---- TAB 2: DENGAR BERSAMA (REAL LAN ROOM) ---- */}
+      {/* ---- TAB 2: DENGAR BERSAMA 2.0 (LAN ROOM + REQUESTS + VOTE SKIP + PIN CHAT) ---- */}
       {tab === 'live' && (
         <div className="eq-layout">
           {liveState.role === 'idle' ? (
@@ -832,16 +855,10 @@ export function SocialView() {
                 </div>
                 <p className="setting-desc" style={{ fontSize: 13 }}>
                   {isId
-                    ? 'Buka server lokal di Wi-Fi yang sama agar teman dengan AuvaDesk bisa menyinkronkan lagu dan obrolan secara langsung.'
-                    : 'Start a local LAN room on the same Wi-Fi so friends running AuvaDesk can sync playback and chat in real time.'}
+                    ? 'Buka ruang LAN di Wi-Fi yang sama: sinkronkan pemutaran, terima permintaan lagu dari teman, vote lewati lagu, dan sematkan pesan obrolan.'
+                    : 'Host a LAN room on your Wi-Fi with synced playback, guest song requests, vote-to-skip, and pinned chat messages.'}
                 </p>
-                <input
-                  type="text"
-                  className="text-input"
-                  value={hostName}
-                  onChange={(e) => setHostName(e.target.value)}
-                  placeholder={isId ? 'Nama Host' : 'Host Name'}
-                />
+                <input type="text" className="text-input" value={hostName} onChange={(e) => setHostName(e.target.value)} placeholder={isId ? 'Nama Host' : 'Host Name'} />
                 <button type="button" className="btn-primary" disabled={liveBusy} onClick={handleHostRoom}>
                   {liveBusy ? (isId ? 'Membuka ruang...' : 'Starting room...') : isId ? 'Buat Ruang LAN' : 'Start LAN Room'}
                 </button>
@@ -849,26 +866,9 @@ export function SocialView() {
 
               <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <h2 className="section-title">{isId ? 'Gabung ke Ruang Teman (Tamu)' : 'Join a Friend Room (Guest)'}</h2>
-                <p className="setting-desc" style={{ fontSize: 13 }}>
-                  {isId
-                    ? 'Tempel tautan ruang LAN dari Host (contoh: http://192.168.1.10:54321?code=ABC123).'
-                    : 'Paste the LAN room link from your host (e.g. http://192.168.1.10:54321?code=ABC123).'}
-                </p>
                 <form onSubmit={handleJoinRoom} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <input
-                    type="text"
-                    className="text-input"
-                    value={guestName}
-                    onChange={(e) => setGuestName(e.target.value)}
-                    placeholder={isId ? 'Nama Kamu' : 'Your Name'}
-                  />
-                  <input
-                    type="text"
-                    className="text-input"
-                    value={joinUrlInput}
-                    onChange={(e) => setJoinUrlInput(e.target.value)}
-                    placeholder="http://192.168.x.x:port?code=XXXXXX"
-                  />
+                  <input type="text" className="text-input" value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder={isId ? 'Nama Kamu' : 'Your Name'} />
+                  <input type="text" className="text-input" value={joinUrlInput} onChange={(e) => setJoinUrlInput(e.target.value)} placeholder="http://192.168.x.x:port?code=XXXXXX" />
                   {liveError && <div className="banner-error">{liveError}</div>}
                   <button type="submit" className="btn-primary" disabled={liveBusy || !joinUrlInput.trim()}>
                     {isId ? 'Gabung Ruang' : 'Join Room'}
@@ -879,70 +879,146 @@ export function SocialView() {
           ) : (
             <>
               <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="section-head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div className="section-header" style={{ marginBottom: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span className="tanya-meta-chip" style={{ color: '#34d399', borderColor: '#34d399' }}>
                       {liveState.role === 'host' ? 'HOST' : 'GUEST'} · {liveState.roomCode}
                     </span>
                     <h2 className="section-title">{isId ? 'Ruang Aktif' : 'Active Room'}</h2>
                   </div>
-                  <button type="button" className="btn-secondary" onClick={handleLeaveRoom}>
-                    {isId ? 'Keluar Ruang' : 'Leave Room'}
-                  </button>
-                </div>
-
-                <div>
-                  <div className="setting-label" style={{ marginBottom: 6 }}>
-                    {isId ? 'Tautan Bergabung (LAN)' : 'Join Link (LAN)'}
-                  </div>
-                  <div className="form-row">
-                    <input type="text" className="text-input" readOnly value={liveState.joinUrl} />
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => {
-                        navigator.clipboard.writeText(liveState.joinUrl);
-                        showToast(isId ? 'Tautan ruang disalin!' : 'Room link copied!');
-                      }}
-                    >
-                      {isId ? 'Salin' : 'Copy'}
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {liveState.role === 'host' && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ minHeight: 30, fontSize: 12 }}
+                        onClick={async () => {
+                          const st = await window.auva.regenerateLiveRoomCode();
+                          setLiveState(st);
+                          showToast(isId ? `Kode ruang baru: ${st.roomCode}` : `New room code: ${st.roomCode}`);
+                        }}
+                      >
+                        {isId ? 'Ganti Kode' : 'New Code'}
+                      </button>
+                    )}
+                    <button type="button" className="btn-secondary" style={{ minHeight: 30, fontSize: 12 }} onClick={handleLeaveRoom}>
+                      {isId ? 'Keluar' : 'Leave'}
                     </button>
                   </div>
                 </div>
 
-                <div>
-                  <div className="setting-label" style={{ marginBottom: 6 }}>
-                    {isId ? 'Anggota' : 'Members'} ({liveState.members.length})
-                  </div>
-                  <div className="preset-chips">
-                    {liveState.members.map((m) => (
-                      <span key={m} className="tanya-meta-chip">
-                        {m}
-                      </span>
-                    ))}
-                  </div>
+                <div className="form-row">
+                  <input type="text" className="text-input" readOnly value={liveState.joinUrl} />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      navigator.clipboard.writeText(liveState.joinUrl);
+                      showToast(isId ? 'Tautan ruang disalin!' : 'Room link copied!');
+                    }}
+                  >
+                    {isId ? 'Salin' : 'Copy'}
+                  </button>
                 </div>
 
-                <div className="panel-card" style={{ background: 'var(--bg-recessed)', padding: 14 }}>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    {isId ? 'Status Pemutaran Tersinkron' : 'Synced Playback'}
+                <div className="preset-chips">
+                  {liveState.members.map((m) => (
+                    <span key={m} className="tanya-meta-chip">{m}</span>
+                  ))}
+                </div>
+
+                <div className="panel-card" style={{ background: 'var(--bg-recessed)', padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{isId ? 'Sedang Diputar Bersama' : 'Now Playing Together'}</div>
+                    <div style={{ fontWeight: 700, marginTop: 2 }}>
+                      {liveState.currentSong ? `${liveState.currentSong.title} · ${liveState.currentSong.artistNames}` : isId ? 'Belum ada lagu' : 'Idle'}
+                    </div>
                   </div>
-                  <div style={{ fontWeight: 700, marginTop: 4 }}>
-                    {liveState.currentSong
-                      ? `${liveState.currentSong.title} · ${liveState.currentSong.artistNames}`
-                      : isId
-                        ? 'Belum ada lagu diputar. Putar lagu apa saja dari AuvaDesk!'
-                        : 'No track playing yet. Start any song in AuvaDesk!'}
+                  <button type="button" className="btn-secondary" style={{ minHeight: 32 }} onClick={handleVoteSkip}>
+                    {isId ? `Lewati lagu ini? (${liveState.skipVotes?.length ?? 0})` : `Vote skip (${liveState.skipVotes?.length ?? 0})`}
+                  </button>
+                </div>
+
+                {/* Minta Lagu (Song Request Queue) */}
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="setting-label">{isId ? 'Minta Lagu (Request)' : 'Request a Song'}</div>
+                  <div className="form-row">
+                    <select className="select-input" style={{ flex: 1 }} value={requestSongId} onChange={(e) => setRequestSongId(e.target.value)}>
+                      <option value="">{isId ? '-- Pilih lagu untuk diminta --' : '-- Pick a song to request --'}</option>
+                      {candidatePool.slice(0, 50).map((s) => (
+                        <option key={s.id} value={s.id}>{s.title} - {s.artistNames}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn-primary" disabled={!requestSongId} onClick={handleRequestSong}>
+                      {isId ? 'Kirim Request' : 'Request'}
+                    </button>
                   </div>
+
+                  {(liveState.requests?.length ?? 0) > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                      {liveState.requests!.map((req) => (
+                        <div
+                          key={req.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '8px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--bg-recessed)',
+                            border: '1px solid var(--border)',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: 13 }}>{req.song.title}</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                              {req.song.artistNames} · {isId ? 'Diminta oleh' : 'By'} {req.requester}
+                            </div>
+                          </div>
+                          {liveState.role === 'host' && (
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
+                                onClick={async () => {
+                                  await window.auva.approveLiveRequest(req.id);
+                                  playSong(req.song);
+                                }}
+                              >
+                                {isId ? 'Putar' : 'Play'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                style={{ minHeight: 28, fontSize: 12 }}
+                                onClick={() => window.auva.dismissLiveRequest(req.id)}
+                              >
+                                &times;
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </section>
 
-              <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 340 }}>
+              <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 360 }}>
                 <h2 className="section-title">{isId ? 'Obrolan Ruang' : 'Room Chat'}</h2>
+                {pinnedMsg && (
+                  <div className="banner-warn" style={{ padding: '7px 10px', fontSize: 12.5 }}>
+                    <span>
+                      <IconPin size={12} filled /> <strong>{pinnedMsg.sender}:</strong> {pinnedMsg.text}
+                    </span>
+                  </div>
+                )}
                 <div
                   style={{
                     flex: 1,
-                    maxHeight: 280,
+                    maxHeight: 290,
                     overflowY: 'auto',
                     display: 'flex',
                     flexDirection: 'column',
@@ -955,28 +1031,33 @@ export function SocialView() {
                 >
                   {liveState.messages.length === 0 ? (
                     <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                      {isId ? 'Belum ada pesan. Sapa temanmu di bawah.' : 'No messages yet. Say hello below.'}
+                      {isId ? 'Belum ada pesan. Sapa temanmu di bawah.' : 'No messages yet.'}
                     </div>
                   ) : (
                     liveState.messages.map((msg) => (
-                      <div key={msg.id} style={{ fontSize: 13 }}>
-                        <strong style={{ color: 'var(--accent-text)' }}>{msg.sender}: </strong>
-                        <span>{msg.text}</span>
+                      <div key={msg.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                        <div>
+                          <strong style={{ color: 'var(--accent-text)' }}>{msg.sender}: </strong>
+                          <span>{msg.text}</span>
+                        </div>
+                        {liveState.role === 'host' && (
+                          <button
+                            type="button"
+                            className={`icon-btn${msg.pinned ? ' active' : ''}`}
+                            style={{ width: 24, height: 24 }}
+                            onClick={() => window.auva.pinLiveChatMessage(msg.id)}
+                            title={isId ? 'Sematkan pesan' : 'Pin message'}
+                          >
+                            <IconPin size={12} filled={Boolean(msg.pinned)} />
+                          </button>
+                        )}
                       </div>
                     ))
                   )}
                 </div>
                 <form className="form-row" onSubmit={handleSendChat}>
-                  <input
-                    type="text"
-                    className="text-input"
-                    value={chatText}
-                    onChange={(e) => setChatText(e.target.value)}
-                    placeholder={isId ? 'Tulis pesan ke ruang...' : 'Send a message to room...'}
-                  />
-                  <button type="submit" className="btn-primary" disabled={!chatText.trim()}>
-                    {isId ? 'Kirim' : 'Send'}
-                  </button>
+                  <input type="text" className="text-input" value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder={isId ? 'Tulis pesan ke ruang...' : 'Send a message...'} />
+                  <button type="submit" className="btn-primary" disabled={!chatText.trim()}>{isId ? 'Kirim' : 'Send'}</button>
                 </form>
               </section>
             </>
@@ -992,22 +1073,16 @@ export function SocialView() {
             <p className="setting-desc" style={{ fontSize: 13 }}>
               {isId
                 ? `Dirangkum dari ${mySnapshot.artists.length} artis teratas dan ${mySnapshot.songs.length} lagu pilihan di riwayat lokalmu. Bagikan kode ini ke teman.`
-                : `Built from your top ${mySnapshot.artists.length} artists and ${mySnapshot.songs.length} tracks in local history. Share this code with a friend.`}
+                : `Built from your top ${mySnapshot.artists.length} artists and ${mySnapshot.songs.length} tracks in local history.`}
             </p>
-            <textarea
-              className="text-input"
-              readOnly
-              rows={4}
-              value={myTasteCode}
-              style={{ padding: 10, fontFamily: 'var(--font-mono)', fontSize: 11.5, resize: 'none' }}
-            />
+            <textarea className="text-input" readOnly rows={4} value={myTasteCode} style={{ padding: 10, fontFamily: 'var(--font-mono)', fontSize: 11.5, resize: 'none' }} />
             <div className="form-row">
               <button
                 type="button"
                 className="btn-primary"
                 onClick={() => {
                   navigator.clipboard.writeText(myTasteCode);
-                  showToast(isId ? 'Kode Selera disalin ke papan klip!' : 'Taste Code copied to clipboard!');
+                  showToast(isId ? 'Kode Selera disalin ke papan klip!' : 'Taste Code copied!');
                 }}
               >
                 <IconCheck size={15} /> {isId ? 'Salin Kode Selera' : 'Copy Taste Code'}
@@ -1022,17 +1097,12 @@ export function SocialView() {
               rows={4}
               value={friendCodeInput}
               onChange={(e) => setFriendCodeInput(e.target.value)}
-              placeholder={isId ? 'Tempel kode AUVA1:... dari temanmu di sini' : 'Paste your friend AUVA1:... code here'}
+              placeholder={isId ? 'Tempel kode AUVA1:... dari temanmu di sini' : 'Paste AUVA1:... code here'}
               style={{ padding: 10, fontFamily: 'var(--font-mono)', fontSize: 11.5, resize: 'vertical' }}
             />
             {matchError && <div className="banner-error">{matchError}</div>}
             <div className="form-row">
-              <button
-                type="button"
-                className="btn-primary"
-                disabled={!friendCodeInput.trim()}
-                onClick={handleAnalyzeMatch}
-              >
+              <button type="button" className="btn-primary" disabled={!friendCodeInput.trim()} onClick={handleAnalyzeMatch}>
                 {isId ? 'Analisis Titik Temu' : 'Analyze Taste Match'}
               </button>
               <button
@@ -1051,52 +1121,22 @@ export function SocialView() {
               <div className="panel-card" style={{ background: 'var(--bg-recessed)', display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
-                    <div style={{ fontSize: 12, color: 'var(--accent-text)', fontWeight: 700 }}>
-                      {isId ? 'KECOCOKAN SELERA' : 'TASTE MATCH'}
-                    </div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>
-                      {mySnapshot.name} & {matchReport.friendName}
-                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--accent-text)', fontWeight: 700 }}>{isId ? 'KECOCOKAN SELERA' : 'TASTE MATCH'}</div>
+                    <div style={{ fontWeight: 700, fontSize: 16 }}>{mySnapshot.name} & {matchReport.friendName}</div>
                   </div>
-                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 36, color: 'var(--accent-text)' }}>
-                    {matchReport.scorePct}%
-                  </div>
+                  <div style={{ fontFamily: 'var(--font-display)', fontSize: 36, color: 'var(--accent-text)' }}>{matchReport.scorePct}%</div>
                 </div>
 
                 {matchReport.sharedArtists.length > 0 && (
-                  <div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                      {isId ? 'Artis yang Sama' : 'Shared Artists'}
-                    </div>
-                    <div className="preset-chips">
-                      {matchReport.sharedArtists.map((a) => (
-                        <span key={a} className="tanya-meta-chip">
-                          {a}
-                        </span>
-                      ))}
-                    </div>
+                  <div className="preset-chips">
+                    {matchReport.sharedArtists.map((a) => (
+                      <span key={a} className="tanya-meta-chip">{a}</span>
+                    ))}
                   </div>
                 )}
 
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                  {isId
-                    ? `Siap membuat Playlist Titik Temu berisi ${matchReport.blendSongs.length} lagu gabungan.`
-                    : `Ready to create a Taste Blend playlist with ${matchReport.blendSongs.length} combined songs.`}
-                </div>
-
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={creatingBlend || matchReport.blendSongs.length === 0}
-                  onClick={handleCreateBlendPlaylist}
-                >
-                  {creatingBlend
-                    ? isId
-                      ? 'Menyimpan...'
-                      : 'Creating...'
-                    : isId
-                      ? 'Buat Playlist Titik Temu'
-                      : 'Create Taste Blend Playlist'}
+                <button type="button" className="btn-primary" disabled={creatingBlend || matchReport.blendSongs.length === 0} onClick={handleCreateBlendPlaylist}>
+                  {creatingBlend ? (isId ? 'Menyimpan...' : 'Creating...') : isId ? 'Buat Playlist Titik Temu' : 'Create Taste Blend Playlist'}
                 </button>
               </div>
             )}

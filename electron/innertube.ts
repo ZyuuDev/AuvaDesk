@@ -564,7 +564,7 @@ export async function fetchRadioBatchRaw(
         continuation = String(nextCont.continuation);
       }
 
-      // Capture Lyrics & Related tabs browseIds (Auvalys Queue(lyricsBrowseId=..., relatedBrowseId=...))
+      // Capture Lyrics & Related tabs browseIds (Queue lyricsBrowseId & relatedBrowseId)
       const tab = obj.tabRenderer as Record<string, unknown> | undefined;
       if (tab) {
         const title = String(tab.title ?? '').toLowerCase();
@@ -601,7 +601,7 @@ export async function fetchRadioBatchRaw(
       });
     });
 
-    // Pull additional "You might also like" songs from relatedBrowseId (Auvalys MixBook enrichment)
+    // Pull additional "You might also like" songs from relatedBrowseId (MixBook enrichment)
     if (relatedBrowseId && !opts?.continuation) {
       try {
         const relData = await ytmPost('browse', { browseId: relatedBrowseId }, gl, hl);

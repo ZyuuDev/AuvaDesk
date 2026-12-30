@@ -351,7 +351,7 @@ export class TanyaEngine {
     const problemMatch = intent === 'TROUBLESHOOT' ? this.matchProblem(clean) : null;
     const low = clean.toLowerCase();
 
-    // Refine intent when strong deterministic Auvalys-parity commands exist
+    // Refine intent when strong deterministic AuvaDesk commands exist
     let finalIntent = intent;
     if (/(ke reff|lompat ke reff|bagian reff|jump to chorus|skip to chorus|ke chorus)/i.test(low)) {
       return {

@@ -6,6 +6,7 @@ import {
   IconChord,
   IconExpand,
   IconHeart,
+  IconLayers,
   IconLyrics,
   IconMoon,
   IconNext,
@@ -16,6 +17,7 @@ import {
   IconQueue,
   IconRepeat,
   IconShuffle,
+  IconStage,
   IconTimer,
   IconVolume,
 } from './Icons';
@@ -274,12 +276,31 @@ export function PlayerBar() {
         </button>
         <button
           type="button"
+          className={`icon-btn${rightPanel === 'versions' ? ' active' : ''}`}
+          onClick={() => setRightPanel(rightPanel === 'versions' ? 'closed' : 'versions')}
+          title={isId ? 'Versi Lain (Live / Cover / Akustik)' : 'Other Versions (Live / Cover / Acoustic)'}
+          aria-label={isId ? 'Versi Lain' : 'Versions'}
+        >
+          <IconLayers size={16} />
+        </button>
+        <button
+          type="button"
           className={`icon-btn${rightPanel === 'queue' ? ' active' : ''}`}
           onClick={() => setRightPanel(rightPanel === 'queue' ? 'closed' : 'queue')}
           title={`${copy.player.queue} (Q)`}
           aria-label={copy.player.queue}
         >
           <IconQueue size={17} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => currentSong && setOverlay('stage')}
+          disabled={!currentSong}
+          title={isId ? 'Mode Panggung (P)' : 'Stage Mode (P)'}
+          aria-label={isId ? 'Mode Panggung' : 'Stage Mode'}
+        >
+          <IconStage size={16} />
         </button>
         <button
           type="button"

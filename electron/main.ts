@@ -4,7 +4,20 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, net, screen, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  powerMonitor,
+  screen,
+  shell,
+  Tray,
+} from 'electron';
 import { parseAutoEqText } from '../shared/autoeq';
 import type {
   AppSettings,
@@ -17,6 +30,7 @@ import type {
   MoodMixPreset,
   PersistedQueueState,
   PublishConfig,
+  RomanizeScripts,
   RoutineRule,
   Song,
   SongMood,
@@ -27,7 +41,12 @@ import type {
 import { AuvaStore } from './db';
 import { OfflineDownloader } from './downloader';
 import { GoogleChromeOAuth } from './googleOAuth';
-import { importPlaylistOrTrackFromLink } from './importer';
+import {
+  formatPlaylistExport,
+  importMappedRowsToPlaylist,
+  importPlaylistOrTrackFromLink,
+  previewPlaylistFile,
+} from './importer';
 import {
   clearStreamCache,
   configureInnerTubeSession,
@@ -51,6 +70,7 @@ import {
   fetchLyricsMultiProvider,
   LYRICS_PROVIDERS,
   romanizeText,
+  searchLyricsVariants,
   translateLyricsLines,
 } from './lyrics';
 import { buildSmartShuffleQueue, rankRadioCandidates } from './moodEngine';
@@ -66,6 +86,9 @@ if (process.platform === 'win32') {
 
 let mainWindow: BrowserWindow | null = null;
 let islandWindow: BrowserWindow | null = null;
+let miniPlayerWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let preRestoreSnapshot: Record<string, unknown> | null = null;
 let appReady = false;
 let isQuitting = false;
 let store: AuvaStore;
@@ -444,6 +467,14 @@ function registerIpc(): void {
     if (typeof patch.autoCheckUpdates === 'boolean') {
       appUpdater?.setAutoDownload(patch.autoCheckUpdates);
     }
+    syncSystemIntegration(next);
+    if (islandWindow && !islandWindow.isDestroyed() && patch.islandConfig) {
+      islandWindow.setContentProtection(Boolean(next.islandConfig?.hideFromCapture));
+    }
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed() && patch.miniPlayerConfig) {
+      miniPlayerWindow.setContentProtection(Boolean(next.miniPlayerConfig?.hideFromCapture));
+      miniPlayerWindow.setAlwaysOnTop(next.miniPlayerConfig?.alwaysOnTop !== false);
+    }
     return next;
   });
 
@@ -579,7 +610,7 @@ function registerIpc(): void {
     if (analysis && analysis.chorusRatios.length > 0) return analysis.chorusRatios;
     const cachedLyr = store.getCachedLyrics(songId);
     if (cachedLyr && cachedLyr.synced.length > 0) {
-      const detected = detectChorusFromLyrics(cachedLyr.synced, durationSec);
+      const detected = detectChorusFromLyrics(cachedLyr.synced, durationSec ?? 0);
       if (detected.length > 0) return detected;
     }
     return undefined;
@@ -638,13 +669,45 @@ function registerIpc(): void {
         return { ...cached, availableSources: [...LYRICS_PROVIDERS] };
       }
     }
-    const fetched = await fetchLyricsMultiProvider(song, savedPick);
+    const s = store.getSettings();
+    const fetched = await fetchLyricsMultiProvider(song, savedPick, s.lyricsProvidersOrder);
     if (fetched) {
       if (preferredSource) store.saveLyricsPick(song.id, fetched.source);
       store.saveLyrics(fetched);
       return { ...fetched, availableSources: [...LYRICS_PROVIDERS] };
     }
     return null;
+  });
+
+  ipcMain.handle('lyrics:variants', async (_e, song: Song, customQuery?: string) => {
+    return searchLyricsVariants(song, customQuery);
+  });
+
+  ipcMain.handle('lyrics:romanizeScripts', (_e, lines: string[], scripts?: Partial<RomanizeScripts>) =>
+    lines.map((l) => romanizeText(l, scripts))
+  );
+
+  ipcMain.handle('music:versions', async (_e, song: Song) => {
+    const s = store.getSettings();
+    const cleanTitle = song.title.replace(/\s*\([^)]*\)|\s*\[[^\]]*\]/g, '').trim();
+    const artist = song.artistNames.split(/[,&•]/)[0]?.trim() || '';
+    const [res1, res2] = await Promise.allSettled([
+      searchYtMusic(`${cleanTitle} ${artist} acoustic live cover`, s.contentCountry || 'ID', s.language || 'id'),
+      searchYtMusic(`${cleanTitle} ${artist} slowed sped up remix`, s.contentCountry || 'ID', s.language || 'id'),
+    ]);
+    const out: Song[] = [];
+    const seen = new Set<string>([song.id]);
+    for (const r of [res1, res2]) {
+      if (r.status === 'fulfilled') {
+        for (const item of r.value.songs) {
+          if (!seen.has(item.id)) {
+            seen.add(item.id);
+            out.push(item);
+          }
+        }
+      }
+    }
+    return out.slice(0, 18);
   });
 
   ipcMain.handle('lyrics:shift', (_e, songId: string, shiftMs: number) => {
@@ -694,6 +757,9 @@ function registerIpc(): void {
   ipcMain.handle('library:removeSongFromPlaylist', (_e, playlistId: string, songId: string) =>
     store.removeSongFromPlaylist(playlistId, songId)
   );
+  ipcMain.handle('library:setPlaylistCover', (_e, playlistId: string, dataUrl: string | null) =>
+    store.setPlaylistCover(playlistId, dataUrl)
+  );
 
   ipcMain.handle('local:pickFolder', async () => {
     if (!mainWindow) return { canceled: true, addedCount: 0 };
@@ -733,9 +799,137 @@ function registerIpc(): void {
   ipcMain.handle('stats:recordPlay', (_e, song: Song, playedMs: number) => store.recordPlayEvent(song, playedMs));
   ipcMain.handle('stats:get', () => store.getStats());
   ipcMain.handle('stats:clearHistory', () => store.clearHistory());
+  ipcMain.handle('stats:deleteHistoryMatching', (_e, query: string) => ({
+    removed: store.deleteHistoryMatching(query),
+  }));
   ipcMain.handle('stats:clearSearches', () => store.clearSearchHistory());
 
   ipcMain.handle('import:link', (_e, url: string) => importPlaylistOrTrackFromLink(url, store));
+  ipcMain.handle('import:pickFile', async () => {
+    if (!mainWindow) {
+      return {
+        ok: false,
+        fileName: '',
+        format: 'txt',
+        headers: [],
+        rows: [],
+        detectedMapping: { titleCol: 0, artistCol: -1, albumCol: -1, linkCol: -1 },
+        error: 'Window unavailable',
+      };
+    }
+    const res = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'],
+      title: 'Pilih file playlist (CSV, M3U, M3U8, TXT)',
+      filters: [{ name: 'Playlist Files', extensions: ['csv', 'm3u', 'm3u8', 'txt', 'tsv'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) {
+      return {
+        ok: false,
+        fileName: '',
+        format: 'txt',
+        headers: [],
+        rows: [],
+        detectedMapping: { titleCol: 0, artistCol: -1, albumCol: -1, linkCol: -1 },
+      };
+    }
+    return previewPlaylistFile(res.filePaths[0]);
+  });
+
+  ipcMain.handle(
+    'import:mappedRows',
+    (_e, opts: { playlistName: string; rows: Array<{ title: string; artist?: string; link?: string }> }) =>
+      importMappedRowsToPlaylist(opts.playlistName, opts.rows, store)
+  );
+
+  ipcMain.handle('export:playlist', async (_e, playlistId: string, format: 'csv' | 'm3u8') => {
+    if (!mainWindow) return { ok: false, error: 'Window unavailable' };
+    const playlists = store.getPlaylists();
+    const pl = playlists.find((p) => p.id === playlistId);
+    const songs = store.getPlaylistSongs(playlistId);
+    if (songs.length === 0) return { ok: false, error: 'Playlist kosong.' };
+    const safeName = (pl?.title || 'AuvaDesk-Playlist').replace(/[\\/:*?"<>|]/g, '_');
+    const res = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: `${safeName}.${format}`,
+      filters:
+        format === 'csv'
+          ? [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
+          : [{ name: 'M3U8 Playlist', extensions: ['m3u8'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false };
+    try {
+      fs.writeFileSync(res.filePath, formatPlaylistExport(songs, format), 'utf8');
+      return { ok: true, path: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Gagal ekspor playlist.' };
+    }
+  });
+
+  ipcMain.handle('downloads:saveCopies', async (_e, songs: Song[], format: 'm4a' | 'opus') => {
+    if (!mainWindow) return { ok: false, saved: 0, error: 'Window unavailable' };
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openDirectory'],
+      title: 'Pilih Folder Tujuan Salinan Audio',
+    });
+    if (pick.canceled || pick.filePaths.length === 0) return { ok: false, saved: 0 };
+    try {
+      const out = await downloader.saveAudioCopies(songs, pick.filePaths[0], format);
+      return { ok: out.saved > 0, saved: out.saved, folder: out.folder };
+    } catch (err) {
+      return { ok: false, saved: 0, error: err instanceof Error ? err.message : 'Gagal menyimpan salinan.' };
+    }
+  });
+
+  ipcMain.handle('storage:stats', () => {
+    let coversBytes = 0;
+    try {
+      if (fs.existsSync(coverCacheDir)) {
+        for (const f of fs.readdirSync(coverCacheDir)) {
+          try {
+            coversBytes += fs.statSync(path.join(coverCacheDir, f)).size;
+          } catch {}
+        }
+      }
+    } catch {}
+    return {
+      downloadsBytes: downloader.getTotalDownloadsBytes(),
+      downloadsCount: downloader.listDownloads().filter((d) => d.state === 'done').length,
+      coversBytes,
+      dbBytes: store.getDbSizeBytes(),
+      downloadsDir: downloader.getDownloadsDir(),
+    };
+  });
+
+  ipcMain.handle('storage:pickDownloadFolder', async () => {
+    if (!mainWindow) return { ok: false, error: 'Window unavailable' };
+    const pick = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openDirectory'],
+      title: 'Pilih Folder Unduhan Offline',
+    });
+    if (pick.canceled || pick.filePaths.length === 0) return { ok: false };
+    try {
+      downloader.setDownloadsDir(pick.filePaths[0]);
+      return { ok: true, folder: pick.filePaths[0] };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Folder tidak bisa dipakai.' };
+    }
+  });
+
+  ipcMain.handle('storage:clearRarelyPlayed', () => ({
+    removed: downloader.clearRarelyPlayedDownloads(30),
+  }));
+
+  ipcMain.handle('system:info', () => ({
+    appVersion: app.getVersion(),
+    platform: process.platform,
+    osRelease: os.release(),
+    arch: process.arch,
+    cpuModel: os.cpus()[0]?.model || 'Unknown CPU',
+    cpuCores: os.cpus().length,
+    totalMemMb: Math.round(os.totalmem() / 1048576),
+    freeMemMb: Math.round(os.freemem() / 1048576),
+    displays: screen.getAllDisplays().map((d, idx) => `Layar ${idx + 1}: ${d.size.width}x${d.size.height} (${d.scaleFactor}x)`),
+    isPackaged: app.isPackaged,
+  }));
 
   ipcMain.handle('backup:export', async () => {
     if (!mainWindow) return { ok: false, error: 'Window unavailable' };
@@ -762,11 +956,25 @@ function registerIpc(): void {
     });
     if (res.canceled || res.filePaths.length === 0) return { ok: false };
     try {
+      preRestoreSnapshot = store.exportBackupData();
       const parsed = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8')) as Record<string, unknown>;
       const out = store.restoreBackupData(parsed);
       return { ok: true, ...out };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Restore failed' };
+    }
+  });
+
+  ipcMain.handle('backup:undoRestore', () => {
+    if (!preRestoreSnapshot) {
+      return { ok: false, error: 'Tidak ada data sebelum pemulihan yang tersimpan.' };
+    }
+    try {
+      store.restoreBackupData(preRestoreSnapshot);
+      preRestoreSnapshot = null;
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Gagal membatalkan pemulihan.' };
     }
   });
 
@@ -953,6 +1161,12 @@ function registerIpc(): void {
     liveRoom.updateHostPlayback(song, isPlaying, pos)
   );
   ipcMain.handle('live:chat', (_e, text: string) => liveRoom.sendChat(text));
+  ipcMain.handle('live:requestSong', (_e, song: Song) => liveRoom.requestSong(song));
+  ipcMain.handle('live:approveRequest', (_e, requestId: string) => liveRoom.approveRequest(requestId));
+  ipcMain.handle('live:dismissRequest', (_e, requestId: string) => liveRoom.dismissRequest(requestId));
+  ipcMain.handle('live:voteSkip', () => liveRoom.voteSkip());
+  ipcMain.handle('live:pinMessage', (_e, messageId: string) => liveRoom.pinMessage(messageId));
+  ipcMain.handle('live:regenerateCode', () => liveRoom.regenerateCode());
 
   // ---- New Releases (Kabar Rilis) ----
   ipcMain.handle('music:newReleases', () => {
@@ -978,7 +1192,7 @@ function registerIpc(): void {
   ipcMain.handle('chords:getAnalysis', (_e, songId: string) => store.getChordAnalysis(songId));
   ipcMain.handle('chords:saveAnalysis', (_e, analysis: ChordAnalysisResult) => store.saveChordAnalysis(analysis));
 
-  // ---- Desktop Island (Floating Compact Always-On-Top Mini Player) ----
+  // ---- Desktop Island Pro & Floating Mini Player ----
   ipcMain.handle('island:isOpen', () => Boolean(islandWindow && !islandWindow.isDestroyed()));
   ipcMain.handle('island:toggle', () => {
     if (islandWindow && !islandWindow.isDestroyed()) {
@@ -993,7 +1207,7 @@ function registerIpc(): void {
     if (!islandWindow || islandWindow.isDestroyed()) return;
     islandWindow.webContents.executeJavaScript(`window.__updateIsland && window.__updateIsland(${JSON.stringify(payload)})`).catch(() => {});
   });
-  ipcMain.on('island:action', (_e, cmd: 'toggle' | 'next' | 'prev' | 'focus') => {
+  ipcMain.on('island:action', (_e, cmd: string) => {
     if (cmd === 'focus') {
       if (mainWindow && !mainWindow.isDestroyed()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
@@ -1004,20 +1218,72 @@ function registerIpc(): void {
       }
       return;
     }
+    if (cmd === 'morph_mini') {
+      if (islandWindow && !islandWindow.isDestroyed()) {
+        islandWindow.close();
+        islandWindow = null;
+      }
+      if (!miniPlayerWindow || miniPlayerWindow.isDestroyed()) {
+        createMiniPlayerWindow();
+      }
+      sendToMain('island:command', 'morph_mini');
+      return;
+    }
     sendToMain('island:command', cmd);
   });
 
-  // ---- Creative Export (PNG / WebM / MP4 via ffmpeg if installed) ----
+  ipcMain.handle('mini:isOpen', () => Boolean(miniPlayerWindow && !miniPlayerWindow.isDestroyed()));
+  ipcMain.handle('mini:toggle', () => {
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+      miniPlayerWindow.close();
+      miniPlayerWindow = null;
+      return false;
+    }
+    createMiniPlayerWindow();
+    return true;
+  });
+  ipcMain.handle('mini:update', (_e, payload: IslandPayload) => {
+    if (!miniPlayerWindow || miniPlayerWindow.isDestroyed()) return;
+    miniPlayerWindow.webContents.executeJavaScript(`window.__updateMini && window.__updateMini(${JSON.stringify(payload)})`).catch(() => {});
+  });
+  ipcMain.on('mini:action', (_e, cmd: string) => {
+    if (cmd === 'focus') {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      } else if (appReady && !isQuitting) {
+        createWindow();
+      }
+      return;
+    }
+    if (cmd === 'morph_island') {
+      if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+        miniPlayerWindow.close();
+        miniPlayerWindow = null;
+      }
+      if (!islandWindow || islandWindow.isDestroyed()) {
+        createDesktopIslandWindow();
+      }
+      sendToMain('mini:command', 'morph_island');
+      return;
+    }
+    sendToMain('mini:command', cmd);
+  });
+
+  // ---- Creative Export (PNG / WebM / MP4 / WAV) ----
   ipcMain.handle(
     'export:saveFile',
-    async (_e, opts: { defaultName: string; dataBase64: string; kind: 'png' | 'webm' | 'mp4' }) => {
+    async (_e, opts: { defaultName: string; dataBase64: string; kind: 'png' | 'webm' | 'mp4' | 'wav' }) => {
       if (!mainWindow) return { ok: false, error: 'Window unavailable' };
       const filters =
         opts.kind === 'png'
           ? [{ name: 'PNG Image', extensions: ['png'] }]
-          : opts.kind === 'mp4'
-            ? [{ name: 'MP4 Video', extensions: ['mp4'] }, { name: 'WebM Video', extensions: ['webm'] }]
-            : [{ name: 'WebM Video', extensions: ['webm'] }];
+          : opts.kind === 'wav'
+            ? [{ name: 'WAV Audio', extensions: ['wav'] }]
+            : opts.kind === 'mp4'
+              ? [{ name: 'MP4 Video', extensions: ['mp4'] }, { name: 'WebM Video', extensions: ['webm'] }]
+              : [{ name: 'WebM Video', extensions: ['webm'] }];
       const res = await dialog.showSaveDialog(mainWindow, {
         defaultPath: opts.defaultName,
         filters,
@@ -1064,83 +1330,372 @@ function registerIpc(): void {
   );
 }
 
+function syncSystemIntegration(s: AppSettings): void {
+  try {
+    if (app.isPackaged) {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(s.startWithWindows),
+        args: ['--minimized'],
+      });
+    }
+  } catch {}
+
+  try {
+    globalShortcut.unregisterAll();
+    if (s.globalMediaKeys !== false) {
+      globalShortcut.register('MediaPlayPause', () => sendToMain('media:command', 'toggle'));
+      globalShortcut.register('MediaNextTrack', () => sendToMain('media:command', 'next'));
+      globalShortcut.register('MediaPreviousTrack', () => sendToMain('media:command', 'prev'));
+    }
+    const islandKey = s.islandConfig?.hotkey || 'CommandOrControl+Alt+I';
+    if (islandKey) {
+      try {
+        globalShortcut.register(islandKey, () => {
+          if (islandWindow && !islandWindow.isDestroyed()) {
+            islandWindow.close();
+            islandWindow = null;
+          } else {
+            createDesktopIslandWindow();
+          }
+          sendToMain('media:command', 'island');
+        });
+      } catch {}
+    }
+    try {
+      globalShortcut.register('CommandOrControl+Alt+M', () => {
+        if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+          miniPlayerWindow.close();
+          miniPlayerWindow = null;
+        } else {
+          createMiniPlayerWindow();
+        }
+        sendToMain('media:command', 'mini');
+      });
+    } catch {}
+  } catch {}
+}
+
+function setupTray(): void {
+  if (tray) return;
+  try {
+    const iconPath = resolveAppIconPath();
+    if (!iconPath) return;
+    const img = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+    tray = new Tray(img);
+    tray.setToolTip('AuvaDesk');
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'Buka AuvaDesk',
+        click: () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+          } else {
+            createWindow();
+          }
+        },
+      },
+      { type: 'separator' },
+      { label: 'Putar / Jeda', click: () => sendToMain('media:command', 'toggle') },
+      { label: 'Lagu Berikutnya', click: () => sendToMain('media:command', 'next') },
+      { label: 'Lagu Sebelumnya', click: () => sendToMain('media:command', 'prev') },
+      { type: 'separator' },
+      {
+        label: 'Dynamic Island',
+        click: () => {
+          if (islandWindow && !islandWindow.isDestroyed()) {
+            islandWindow.close();
+            islandWindow = null;
+          } else {
+            createDesktopIslandWindow();
+          }
+        },
+      },
+      {
+        label: 'Pemutar Mini',
+        click: () => {
+          if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+            miniPlayerWindow.close();
+            miniPlayerWindow = null;
+          } else {
+            createMiniPlayerWindow();
+          }
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Keluar AuvaDesk',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(menu);
+    tray.on('double-click', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+      } else {
+        createWindow();
+      }
+    });
+  } catch {}
+}
+
 function createDesktopIslandWindow(): void {
   const { width: screenW } = screen.getPrimaryDisplay().workAreaSize;
-  const w = 348;
-  const h = 72;
+  const cfg = store?.getSettings().islandConfig;
+  const w = 420;
+  const h = 118;
+  const posX =
+    cfg?.position === 'left'
+      ? 24
+      : cfg?.position === 'right'
+        ? Math.max(24, screenW - w - 24)
+        : Math.round((screenW - w) / 2);
 
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><style>
   *{box-sizing:border-box;margin:0;padding:0;font-family:'Segoe UI',system-ui,sans-serif;}
-  body{background:transparent;overflow:hidden;user-select:none;}
-  .pill{width:340px;height:64px;margin:4px;border-radius:22px;background:rgba(16,16,20,0.94);border:1px solid rgba(255,255,255,0.14);color:#f4f4f6;display:flex;align-items:center;gap:10px;padding:8px 12px;-webkit-app-region:drag;position:relative;overflow:hidden;}
-  .art{width:44px;height:44px;border-radius:11px;object-fit:cover;background:#24242b;flex-shrink:0;}
+  body{background:transparent;overflow:hidden;user-select:none;padding:4px 6px;}
+  .island{width:100%;border-radius:26px;background:rgba(14,14,18,0.92);border:1px solid rgba(255,255,255,0.16);color:#f4f4f6;backdrop-filter:blur(20px);padding:9px 14px;position:relative;overflow:hidden;transition:all .22s cubic-bezier(.22,1,.36,1);box-shadow:0 12px 32px rgba(0,0,0,0.45);-webkit-app-region:drag;}
+  .island.notch{border-top-left-radius:10px;border-top-right-radius:10px;}
+  .island.skin-light{background:rgba(246,246,249,0.94);color:#141418;border-color:rgba(0,0,0,0.12);}
+  .island.skin-glass{background:rgba(18,18,24,0.72);border-color:rgba(255,255,255,0.24);}
+  .island.skin-cover{background:linear-gradient(135deg, var(--acc, #d97736) 0%, rgba(18,18,22,0.92) 78%);}
+  .row{display:flex;align-items:center;gap:10px;}
+  .art-wrap{position:relative;width:44px;height:44px;flex-shrink:0;}
+  .art{width:44px;height:44px;border-radius:11px;object-fit:cover;background:#24242b;transition:border-radius .2s;}
+  .art.circle{border-radius:999px;}
+  .art.vinyl{border-radius:999px;animation:spin 7s linear infinite;border:2px solid rgba(255,255,255,0.2);}
+  .art.paused{animation-play-state:paused;}
+  @keyframes spin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
   .meta{flex:1;min-width:0;cursor:pointer;-webkit-app-region:no-drag;}
-  .t{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .a{font-size:11px;color:#a6a6b2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
+  .t{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .a{font-size:11px;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
+  .lyr{font-size:11px;color:var(--acc, #f3a46d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px;font-weight:600;}
+  .viz{display:flex;align-items:flex-end;gap:2px;height:18px;padding:0 2px;}
+  .viz span{width:3px;border-radius:3px;background:var(--acc, #d97736);height:4px;transition:height .1s linear;}
   .ctrls{display:flex;align-items:center;gap:4px;-webkit-app-region:no-drag;}
-  button{width:28px;height:28px;border-radius:999px;border:none;background:rgba(255,255,255,0.08);color:#f4f4f6;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;}
-  button:hover{background:rgba(255,255,255,0.18);}
-  button.play{background:#d97736;color:#111;font-weight:700;}
-  .bar{position:absolute;left:14px;right:14px;bottom:3px;height:2.5px;background:rgba(255,255,255,0.12);border-radius:99px;overflow:hidden;}
-  .fill{height:100%;width:0%;background:#d97736;transition:width .25s linear;}
+  button{width:28px;height:28px;border-radius:999px;border:none;background:rgba(255,255,255,0.1);color:inherit;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;}
+  button:hover{background:rgba(255,255,255,0.22);}
+  button.play{background:var(--acc, #d97736);color:#111;font-weight:800;}
+  .sub{display:flex;align-items:center;justify-content:space-between;margin-top:7px;font-size:10.5px;opacity:.8;-webkit-app-region:no-drag;}
+  .bar{position:absolute;left:14px;right:14px;bottom:3px;height:2.5px;background:rgba(255,255,255,0.14);border-radius:99px;overflow:hidden;}
+  .fill{height:100%;width:0%;background:var(--acc, #d97736);transition:width .25s linear;}
+  .notice{font-size:11px;color:#34d399;font-weight:600;margin-top:3px;}
 </style></head><body>
-<div class="pill">
-  <img id="art" class="art" src="" alt="">
-  <div class="meta" id="focusBtn" title="Buka AuvaDesk">
-    <div class="t" id="title">AuvaDesk</div>
-    <div class="a" id="artist">Belum ada lagu diputar</div>
+<div id="box" class="island">
+  <div class="row">
+    <div class="art-wrap"><img id="art" class="art" src="" alt=""></div>
+    <div class="meta" id="focusBtn" title="Klik buka AuvaDesk | Scroll untuk volume">
+      <div class="t" id="title">AuvaDesk</div>
+      <div class="a" id="artist">Belum ada lagu diputar</div>
+      <div class="lyr" id="lyric" style="display:none"></div>
+      <div class="notice" id="notice" style="display:none"></div>
+    </div>
+    <div class="viz" id="viz"><span></span><span></span><span></span><span></span><span></span></div>
+    <div class="ctrls">
+      <button id="like" title="Suka">&#9825;</button>
+      <button id="prev" title="Sebelumnya">&#9664;</button>
+      <button id="toggle" class="play" title="Putar/Jeda">&#9654;</button>
+      <button id="next" title="Berikutnya">&#9654;&#9654;</button>
+      <button id="toMini" title="Ubah ke Pemutar Mini">&#9635;</button>
+    </div>
   </div>
-  <div class="ctrls">
-    <button id="prev" title="Previous">&#9664;</button>
-    <button id="toggle" class="play" title="Play/Pause">&#9654;</button>
-    <button id="next" title="Next">&#9654;&#9654;</button>
+  <div class="sub">
+    <span id="timeTxt">0:00 / 0:00</span>
+    <span id="clockTxt"></span>
   </div>
-  <div class="bar"><div id="fill" class="fill"></div></div>
+  <div class="bar" id="bar"><div id="fill" class="fill"></div></div>
 </div>
 <script>
   const { ipcRenderer } = require('electron');
-  document.getElementById('prev').onclick = () => ipcRenderer.send('island:action', 'prev');
-  document.getElementById('toggle').onclick = () => ipcRenderer.send('island:action', 'toggle');
-  document.getElementById('next').onclick = () => ipcRenderer.send('island:action', 'next');
-  document.getElementById('focusBtn').onclick = () => ipcRenderer.send('island:action', 'focus');
+  const send = (c) => ipcRenderer.send('island:action', c);
+  document.getElementById('like').onclick = () => send('like');
+  document.getElementById('prev').onclick = () => send('prev');
+  document.getElementById('toggle').onclick = () => send('toggle');
+  document.getElementById('next').onclick = () => send('next');
+  document.getElementById('toMini').onclick = () => send('morph_mini');
+  document.getElementById('focusBtn').onclick = () => send('focus');
+  let wheelMode = 'volume';
+  window.addEventListener('wheel', (e) => {
+    if (wheelMode === 'none') return;
+    if (wheelMode === 'volume') send(e.deltaY < 0 ? 'vol_up' : 'vol_down');
+    else if (wheelMode === 'track') send(e.deltaY < 0 ? 'prev' : 'next');
+    else if (wheelMode === 'seek') send(e.deltaY < 0 ? 'seek_fwd' : 'seek_back');
+  }, { passive: true });
+  const fmt = (s) => { const m = Math.floor((s||0)/60); const r = Math.floor((s||0)%60); return m + ':' + String(r).padStart(2,'0'); };
+  setInterval(() => {
+    const d = new Date();
+    document.getElementById('clockTxt').textContent = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  }, 1000);
   window.__updateIsland = (p) => {
+    const box = document.getElementById('box');
+    const cfg = p.config || {};
+    wheelMode = cfg.wheelAction || 'volume';
+    box.style.setProperty('--acc', p.accentHex || '#d97736');
+    box.className = 'island' + (cfg.notchCurve ? ' notch' : '') + (cfg.skin === 'light' ? ' skin-light' : cfg.skin === 'glass' ? ' skin-glass' : cfg.skin === 'cover' || cfg.skin === 'blur_cover' ? ' skin-cover' : '');
     document.getElementById('title').textContent = p.title || 'AuvaDesk';
     document.getElementById('artist').textContent = p.artist || '';
     const art = document.getElementById('art');
     if (p.thumbnailUrl) { art.src = p.thumbnailUrl; art.style.display = 'block'; }
     else { art.style.display = 'none'; }
-    const playBtn = document.getElementById('toggle');
-    playBtn.innerHTML = p.isPlaying ? '&#10074;&#10074;' : '&#9654;';
-    if (p.accentHex) {
-      playBtn.style.background = p.accentHex;
-      document.getElementById('fill').style.background = p.accentHex;
-    }
+    art.className = 'art ' + (cfg.coverShape || 'square') + (p.isPlaying ? '' : ' paused');
+    document.getElementById('toggle').innerHTML = p.isPlaying ? '&#10074;&#10074;' : '&#9654;';
+    document.getElementById('like').innerHTML = p.liked ? '&#9829;' : '&#9825;';
     document.getElementById('fill').style.width = Math.max(0, Math.min(100, (p.progress || 0) * 100)) + '%';
+    document.getElementById('bar').style.display = cfg.progressStyle === 'none' ? 'none' : 'block';
+    document.getElementById('timeTxt').textContent = fmt(p.currentSec) + ' / ' + fmt(p.durationSec);
+    const lyr = document.getElementById('lyric');
+    if (cfg.lyricsMode !== 'off' && p.lyricLine) { lyr.textContent = p.lyricLine; lyr.style.display = 'block'; }
+    else { lyr.style.display = 'none'; }
+    const ntc = document.getElementById('notice');
+    if (p.notice) { ntc.textContent = p.notice; ntc.style.display = 'block'; } else { ntc.style.display = 'none'; }
+    const viz = document.getElementById('viz');
+    viz.style.display = cfg.visualizer === 'off' ? 'none' : 'flex';
+    const bars = Array.isArray(p.spectrum) && p.spectrum.length >= 5 ? p.spectrum : [0.2,0.5,0.8,0.4,0.3];
+    Array.from(viz.children).forEach((el, idx) => {
+      const h = p.isPlaying ? Math.max(4, Math.round((bars[idx] || 0.25) * 18)) : 4;
+      el.style.height = h + 'px';
+    });
   };
 </script></body></html>`;
 
   const island = new BrowserWindow({
     width: w,
     height: h,
-    x: Math.round((screenW - w) / 2),
-    y: 16,
+    x: posX,
+    y: cfg?.notchCurve ? 0 : 12,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
-    hasShadow: true,
+    hasShadow: false,
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
     },
   });
+  if (cfg?.hideFromCapture) island.setContentProtection(true);
   island.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   island.on('closed', () => {
     islandWindow = null;
   });
   islandWindow = island;
+}
+
+function createMiniPlayerWindow(): void {
+  const { width: screenW, height: screenH } = screen.getPrimaryDisplay().workAreaSize;
+  const cfg = store?.getSettings().miniPlayerConfig;
+  const w = 310;
+  const h = 196;
+
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:'Segoe UI',system-ui,sans-serif;}
+  body{background:transparent;overflow:hidden;user-select:none;padding:8px;}
+  .card{width:100%;height:180px;border-radius:20px;background:rgba(16,16,22,0.92);border:1px solid rgba(255,255,255,0.16);color:#f4f4f6;backdrop-filter:blur(22px);padding:12px;display:flex;flex-direction:column;justify-content:space-between;position:relative;overflow:hidden;-webkit-app-region:drag;box-shadow:0 16px 38px rgba(0,0,0,0.48);transition:opacity .25s ease, transform .18s ease;}
+  .card.skin-cover{background:linear-gradient(160deg, var(--acc, #d97736) 0%, rgba(14,14,18,0.95) 85%);}
+  .top{display:flex;gap:11px;align-items:center;}
+  .art{width:62px;height:62px;border-radius:13px;object-fit:cover;background:#24242b;flex-shrink:0;transition:transform .2s ease;}
+  .art.circle,.art.vinyl{border-radius:999px;}
+  .art.vinyl{animation:spin 8s linear infinite;}
+  .art.paused{animation-play-state:paused;}
+  @keyframes spin{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
+  .meta{flex:1;min-width:0;-webkit-app-region:no-drag;cursor:pointer;}
+  .t{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .a{font-size:11.5px;opacity:.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}
+  .lyr{font-size:11.5px;color:var(--acc, #f3a46d);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
+  .prog{height:4px;border-radius:99px;background:rgba(255,255,255,0.14);overflow:hidden;margin:6px 0;}
+  .fill{height:100%;width:0%;background:var(--acc, #d97736);transition:width .25s linear;}
+  .ctrls{display:flex;align-items:center;justify-content:space-between;-webkit-app-region:no-drag;}
+  .grp{display:flex;gap:6px;align-items:center;}
+  button{width:30px;height:30px;border-radius:999px;border:none;background:rgba(255,255,255,0.1);color:inherit;cursor:pointer;font-size:12px;display:flex;align-items:center;justify-content:center;}
+  button:hover{background:rgba(255,255,255,0.22);}
+  button.play{width:36px;height:36px;background:var(--acc, #d97736);color:#111;font-weight:800;}
+</style></head><body>
+<div id="card" class="card">
+  <div class="top">
+    <img id="art" class="art" src="" alt="">
+    <div class="meta" id="focusBtn" title="Klik buka AuvaDesk">
+      <div class="t" id="title">AuvaDesk</div>
+      <div class="a" id="artist">Pemutar Mini</div>
+      <div class="lyr" id="lyric"></div>
+    </div>
+  </div>
+  <div>
+    <div class="prog"><div id="fill" class="fill"></div></div>
+    <div class="ctrls">
+      <div class="grp">
+        <button id="like" title="Suka">&#9825;</button>
+        <button id="shuffle" title="Acak">&#8645;</button>
+      </div>
+      <div class="grp">
+        <button id="prev" title="Sebelumnya">&#9664;</button>
+        <button id="toggle" class="play" title="Putar/Jeda">&#9654;</button>
+        <button id="next" title="Berikutnya">&#9654;&#9654;</button>
+      </div>
+      <div class="grp">
+        <button id="toIsland" title="Kembali ke Dynamic Island">&#8593;</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  const { ipcRenderer } = require('electron');
+  const send = (c) => ipcRenderer.send('mini:action', c);
+  document.getElementById('like').onclick = () => send('like');
+  document.getElementById('shuffle').onclick = () => send('shuffle');
+  document.getElementById('prev').onclick = () => send('prev');
+  document.getElementById('toggle').onclick = () => send('toggle');
+  document.getElementById('next').onclick = () => send('next');
+  document.getElementById('toIsland').onclick = () => send('morph_island');
+  document.getElementById('focusBtn').onclick = () => send('focus');
+  window.addEventListener('wheel', (e) => {
+    send(e.deltaY < 0 ? 'vol_up' : 'vol_down');
+  }, { passive: true });
+  window.__updateMini = (p) => {
+    const card = document.getElementById('card');
+    const cfg = p.miniConfig || {};
+    card.style.setProperty('--acc', p.accentHex || '#d97736');
+    card.className = 'card' + (cfg.skin === 'cover' || cfg.skin === 'blur_cover' ? ' skin-cover' : '');
+    document.getElementById('title').textContent = p.title || 'AuvaDesk';
+    document.getElementById('artist').textContent = p.artist || 'Pemutar Mini';
+    document.getElementById('lyric').textContent = p.lyricLine || '';
+    const art = document.getElementById('art');
+    if (p.thumbnailUrl) { art.src = p.thumbnailUrl; art.style.display = 'block'; } else { art.style.display = 'none'; }
+    art.className = 'art ' + (cfg.coverShape || 'square') + (p.isPlaying ? '' : ' paused');
+    document.getElementById('toggle').innerHTML = p.isPlaying ? '&#10074;&#10074;' : '&#9654;';
+    document.getElementById('like').innerHTML = p.liked ? '&#9829;' : '&#9825;';
+    document.getElementById('fill').style.width = Math.max(0, Math.min(100, (p.progress || 0) * 100)) + '%';
+  };
+</script></body></html>`;
+
+  const mini = new BrowserWindow({
+    width: w,
+    height: h,
+    x: Math.max(24, screenW - w - 24),
+    y: Math.max(24, screenH - h - 24),
+    frame: false,
+    transparent: true,
+    alwaysOnTop: cfg?.alwaysOnTop !== false,
+    skipTaskbar: true,
+    resizable: false,
+    hasShadow: false,
+    webPreferences: {
+      nodeIntegration: true,
+      contextIsolation: false,
+    },
+  });
+  if (cfg?.hideFromCapture) mini.setContentProtection(true);
+  mini.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  mini.on('closed', () => {
+    miniPlayerWindow = null;
+  });
+  miniPlayerWindow = mini;
 }
 
 function createWindow(): void {
@@ -1185,6 +1740,13 @@ function createWindow(): void {
   win.on('maximize', () => sendToMain('window:maximized', true));
   win.on('unmaximize', () => sendToMain('window:maximized', false));
 
+  win.on('close', (e) => {
+    if (!isQuitting && store?.getSettings().closeToTray && tray) {
+      e.preventDefault();
+      win.hide();
+    }
+  });
+
   win.on('closed', () => {
     clearTimeout(showFallbackTimer);
     if (mainWindow === win) mainWindow = null;
@@ -1192,7 +1754,10 @@ function createWindow(): void {
       islandWindow.destroy();
       islandWindow = null;
     }
-    // Tear down hidden YouTube resolver/login windows so the app never lingers as a background zombie
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+      miniPlayerWindow.destroy();
+      miniPlayerWindow = null;
+    }
     ytSession.destroy();
     if (process.platform !== 'darwin' && !isQuitting) {
       app.quit();
@@ -1234,6 +1799,10 @@ if (gotSingleInstanceLock) {
       liveRoom.onStateChanged((st) => {
         sendToMain('live:changed', st);
       });
+      liveRoom.onHostAction({
+        onSkip: () => sendToMain('media:command', 'next'),
+        onApproveSong: () => {},
+      });
 
       tanya = new TanyaEngine(resourcesDir);
       tanya.init();
@@ -1255,6 +1824,15 @@ if (gotSingleInstanceLock) {
       await startMediaProxyServer();
       store.setMediaBaseUrl(mediaBaseUrl);
       registerIpc();
+      setupTray();
+      syncSystemIntegration(initialSettings);
+      powerMonitor.on('on-battery', () => {
+        sendToMain('system:power', { onBattery: true, notice: 'Memakai baterai' });
+      });
+      powerMonitor.on('on-ac', () => {
+        sendToMain('system:power', { onBattery: false, notice: 'Pengisi daya terpasang' });
+      });
+
       appReady = true;
       createWindow();
 
@@ -1281,6 +1859,9 @@ if (gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    try {
+      globalShortcut.unregisterAll();
+    } catch {}
     store?.persistNow();
     if (mediaServer) {
       try {
@@ -1296,9 +1877,19 @@ if (gotSingleInstanceLock) {
       islandWindow.destroy();
       islandWindow = null;
     }
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+      miniPlayerWindow.destroy();
+      miniPlayerWindow = null;
+    }
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {}
+      tray = null;
+    }
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin' && !store?.getSettings().closeToTray) app.quit();
   });
 }

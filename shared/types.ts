@@ -8,7 +8,8 @@ export type AccentPreset =
   | 'kopi'
   | 'ruby'
   | 'gold'
-  | 'mono';
+  | 'mono'
+  | 'custom';
 export type FontPreset =
   | 'Plus Jakarta Sans'
   | 'Manrope'
@@ -23,11 +24,152 @@ export type AudioQualityTier = 'saver' | 'balanced' | 'clear' | 'hifi';
 export type MiniPlayerMaterial = 'frosted' | 'solid';
 export type RomanizeMode = 'off' | 'under' | 'instead';
 export type TranslationProvider = 'free' | 'openai' | 'gemini' | 'anthropic' | 'xai' | 'deepl' | 'openrouter';
-export type NavTab = 'home' | 'search' | 'library' | 'you' | 'eq' | 'studio' | 'social' | 'rilis' | 'routines' | 'settings';
-export type RightPanelMode = 'closed' | 'lyrics' | 'queue' | 'chords' | 'tanya';
+export type TranslationDisplayMode = 'under' | 'replace';
+export type NavTab = 'home' | 'search' | 'library' | 'you' | 'eq' | 'dj' | 'studio' | 'social' | 'rilis' | 'routines' | 'settings';
+export type RightPanelMode = 'closed' | 'lyrics' | 'queue' | 'versions' | 'chords' | 'tanya';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type VibeBucket = 'sad' | 'calm' | 'religious' | 'mid' | 'energetic' | 'dj_remix' | 'heavy';
 export type MoodMixPreset = 'sad' | 'calm' | 'focus' | 'energetic' | 'night' | 'nostalgia';
+
+export type SoundStylePresetId =
+  | 'asli'
+  | 'bass_tebal'
+  | 'jernih'
+  | 'lirih'
+  | 'konser'
+  | 'keliling'
+  | 'lofi'
+  | 'slowed_reverb'
+  | 'sped_up'
+  | 'nightcore';
+
+export type SpeakerProfileId =
+  | 'none'
+  | 'laptop_speaker'
+  | 'earphone'
+  | 'street'
+  | 'talk'
+  | 'long_hours'
+  | 'old_recordings';
+
+export type StemMode = 'full' | 'vocal' | 'music' | 'no_bass';
+export type LoudnessTargetLufs = -14 | -16 | -20 | -23;
+export type SleepStopMode = 'fade' | 'finish_fading' | 'finish' | 'cut';
+export type PerformanceTier = 'saver' | 'balanced' | 'clear';
+export type ChordInstrument = 'guitar' | 'piano' | 'pianika';
+export type ChordSimplifyMode = 'original' | 'easy' | 'key_c';
+export type ChordKeyLabelMode = 'letters' | 'numbers' | 'solfege';
+export type StageLyricStyle =
+  | 'stack3d'
+  | 'tunnel3d'
+  | 'wheel3d'
+  | 'line'
+  | 'block'
+  | 'word'
+  | 'cinema'
+  | 'card'
+  | 'typewriter';
+
+export type IslandSkin = 'black' | 'cover' | 'light' | 'theme' | 'glass' | 'blur_cover';
+export type IslandSlot = 'cover' | 'eq' | 'title' | 'time' | 'empty' | 'artist' | 'remaining' | 'clock' | 'play';
+export type MiniPlayerShape = 'card' | 'compact' | 'lyrics' | 'cover' | 'pill';
+export type MiniPlayerSkin = 'glass' | 'blur_cover' | 'cover' | 'black' | 'theme';
+
+export interface BedtimeConfig {
+  enabled: boolean;
+  timeHHMM: string;
+  days: number[]; // 0=Sun .. 6=Sat
+  stopMode: SleepStopMode;
+  skippedDate?: string;
+}
+
+export interface RomanizeScripts {
+  korean: boolean;
+  japanese: boolean;
+  chinese: boolean;
+  thai: boolean;
+  cyrillic: boolean;
+  devanagari: boolean;
+  greek: boolean;
+  arabic: boolean;
+}
+
+export interface StageConfig {
+  lyricStyle: StageLyricStyle;
+  showClock: boolean;
+  showQueueLeft: boolean;
+  showLyricsRight: boolean;
+  edgeGlow: boolean;
+  glowStrength: number; // 0.2..1
+  darkenBg: number; // 0.2..0.85
+  liquidGlass: boolean;
+  followCursor: boolean;
+  backdropMode: 'cover' | 'coverflow3d' | 'aurora';
+}
+
+export interface IslandConfig {
+  skin: IslandSkin;
+  leftSlot: IslandSlot;
+  rightSlot: IslandSlot;
+  coverShape: 'square' | 'circle' | 'vinyl';
+  visualizer: 'bars' | 'wave' | 'dots' | 'off';
+  progressStyle: 'none' | 'edge' | 'ring';
+  lyricsMode: 'off' | 'line' | 'word';
+  wheelAction: 'volume' | 'track' | 'seek' | 'none';
+  idleMode: 'hide' | 'clock';
+  notchCurve: boolean;
+  marqueeTitle: boolean;
+  edgeGlow: boolean;
+  hideFromCapture: boolean;
+  openOn: 'hover' | 'click';
+  hotkey: string;
+  position: 'left' | 'center' | 'right';
+}
+
+export interface MiniPlayerConfig {
+  shape: MiniPlayerShape;
+  skin: MiniPlayerSkin;
+  coverShape: 'square' | 'circle' | 'vinyl';
+  tilt3d: boolean;
+  snapEdge: boolean;
+  lockPosition: boolean;
+  alwaysOnTop: boolean;
+  autoDimSec: number;
+  wheelAction: 'volume' | 'track' | 'seek' | 'none';
+  hideFromCapture: boolean;
+  showLyricsInTitle: boolean;
+}
+
+export interface SystemDiagnosticInfo {
+  appVersion: string;
+  platform: string;
+  osRelease: string;
+  arch: string;
+  cpuModel: string;
+  cpuCores: number;
+  totalMemMb: number;
+  freeMemMb: number;
+  displays: string[];
+  isPackaged: boolean;
+}
+
+export interface StorageStats {
+  downloadsBytes: number;
+  downloadsCount: number;
+  coversBytes: number;
+  dbBytes: number;
+  downloadsDir: string;
+}
+
+export interface FileImportPreview {
+  ok: boolean;
+  fileName: string;
+  format: 'csv' | 'm3u' | 'txt';
+  headers: string[];
+  rows: string[][];
+  detectedMapping: { titleCol: number; artistCol: number; albumCol: number; linkCol: number };
+  error?: string;
+}
 
 export interface Song {
   id: string;
@@ -146,9 +288,16 @@ export interface StreamInfo {
   error?: string;
 }
 
+export interface LyricWord {
+  timeMs: number;
+  endMs?: number;
+  text: string;
+}
+
 export interface LyricLine {
   timeMs: number;
   text: string;
+  words?: LyricWord[];
   romanized?: string;
   translated?: string;
   isDuetAlt?: boolean;
@@ -164,6 +313,7 @@ export interface LyricsRecord {
   translationLang?: string | null;
   cachedTranslation?: string[] | null;
   availableSources?: string[];
+  hasWordTiming?: boolean;
 }
 
 export interface EqUserPreset {
@@ -187,20 +337,35 @@ export interface EqConfig {
   roomWet: number; // 0 - 0.65
   bassWarmthDb: number; // -6 to +10
   loudnessNormalize: boolean;
+  soundStyle?: SoundStylePresetId;
+  speakerProfile?: SpeakerProfileId;
+  stemMode?: StemMode;
+  loudnessTargetLufs?: LoudnessTargetLufs;
 }
 
 export interface AppSettings {
   language: LanguageCode;
   themeMode: ThemeMode;
   accentPreset: AccentPreset;
+  customAccentHex?: string;
   followCoverColor: boolean;
   coverGlow: boolean;
+  liquidGlass?: boolean;
+  glassBlurPx?: number;
+  glassRefraction?: boolean;
+  glassWaterRipple?: boolean;
+  boldText?: boolean;
+  performanceTier?: PerformanceTier;
+  autoBatterySaver?: boolean;
+  idleScreensaverMin?: number;
   fontFamily: FontPreset;
   displayScale: number; // 0.9 - 1.15
   smoothMotion: boolean;
   miniPlayerMaterial: MiniPlayerMaterial;
   chorusMarks: boolean;
   audioQuality: AudioQualityTier;
+  audioOutputDeviceId?: string;
+  pauseOnHeadphoneUnplug?: boolean;
   crossfadeSec: number; // 0 - 12
   gapless: boolean;
   autoplay: boolean;
@@ -209,25 +374,48 @@ export interface AppSettings {
   queueUnique: boolean;
   queueLocked: boolean;
   sleepFadeOut: boolean;
+  sleepStopMode?: SleepStopMode;
+  bedtime?: BedtimeConfig;
   hideExplicit: boolean;
   contentCountry: string;
   saveHistory: boolean;
   saveSearches: boolean;
   lyricsFontSize: number; // 16 - 30
   lyricsLineGap: number; // 12 - 28
+  lyricsAlign?: 'left' | 'center';
   lyricsFollowSung: boolean;
   lyricsSoftOthers: boolean;
   lyricsDotsInPauses: boolean;
+  lyricsProvidersOrder?: string[];
   romanizeMode: RomanizeMode;
+  romanizeScripts?: RomanizeScripts;
   translationEnabled: boolean;
   translationProvider: TranslationProvider;
+  translationDisplayMode?: TranslationDisplayMode;
+  autoTranslateForeign?: boolean;
   translationTargetLang: string;
   translationApiKey: string;
   translationModel: string;
   translationEndpoint: string;
+  chordInstrument?: ChordInstrument;
+  chordLeftHanded?: boolean;
+  chordSimplifyMode?: ChordSimplifyMode;
+  chordKeyLabels?: ChordKeyLabelMode;
+  chordSyncPitch?: boolean;
+  chordScrollSpeed?: number;
   tanyaInSearch: boolean;
   localFolders: string[];
   autoCheckUpdates?: boolean;
+  autoDownloadLiked?: boolean;
+  downloadCopyFormat?: 'm4a' | 'opus';
+  closeToTray?: boolean;
+  startWithWindows?: boolean;
+  globalMediaKeys?: boolean;
+  homeShelfOrder?: string[];
+  hiddenHomeShelves?: string[];
+  islandConfig?: IslandConfig;
+  miniPlayerConfig?: MiniPlayerConfig;
+  stageConfig?: StageConfig;
   profileName?: string;
   profileAvatar?: string;
   userEqPresets?: EqUserPreset[];
@@ -396,6 +584,15 @@ export interface LiveChatMessage {
   sender: string;
   text: string;
   at: number;
+  pinned?: boolean;
+  replyTo?: string | null;
+}
+
+export interface LiveSongRequest {
+  id: string;
+  requester: string;
+  song: Song;
+  at: number;
 }
 
 export interface LiveRoomState {
@@ -409,6 +606,10 @@ export interface LiveRoomState {
   positionSec: number;
   updatedAt: number;
   messages: LiveChatMessage[];
+  requests?: LiveSongRequest[];
+  skipVotes?: string[];
+  allowRequests?: boolean;
+  allowVoteSkip?: boolean;
 }
 
 export interface NewReleaseItem {
@@ -473,7 +674,19 @@ export interface IslandPayload {
   thumbnailUrl: string | null;
   isPlaying: boolean;
   progress: number; // 0..1
+  currentSec?: number;
+  durationSec?: number;
   accentHex: string;
+  lyricLine?: string;
+  lyricNext?: string;
+  volumePct?: number;
+  liked?: boolean;
+  shuffle?: boolean;
+  repeat?: RepeatMode;
+  spectrum?: number[];
+  notice?: string | null;
+  config?: IslandConfig;
+  miniConfig?: MiniPlayerConfig;
 }
 
 export interface AuvaBridge {
@@ -611,16 +824,53 @@ export interface AuvaBridge {
   getChordAnalysis: (songId: string) => Promise<ChordAnalysisResult | null>;
   saveChordAnalysis: (analysis: ChordAnalysisResult) => Promise<void>;
 
-  // Desktop Island floating mini-window
+  // Desktop Island & Floating Mini Player
   toggleDesktopIsland: () => Promise<boolean>;
   isDesktopIslandOpen: () => Promise<boolean>;
   updateDesktopIsland: (payload: IslandPayload) => Promise<void>;
-  onIslandCommand: (cb: (cmd: 'toggle' | 'next' | 'prev' | 'focus') => void) => () => void;
+  onIslandCommand: (cb: (cmd: 'toggle' | 'next' | 'prev' | 'focus' | 'like' | 'shuffle' | 'repeat' | 'vol_up' | 'vol_down' | 'seek_fwd' | 'seek_back' | 'morph_mini') => void) => () => void;
+  toggleMiniPlayer: () => Promise<boolean>;
+  isMiniPlayerOpen: () => Promise<boolean>;
+  updateMiniPlayer: (payload: IslandPayload) => Promise<void>;
+  onMiniPlayerCommand: (cb: (cmd: 'toggle' | 'next' | 'prev' | 'focus' | 'like' | 'shuffle' | 'repeat' | 'vol_up' | 'vol_down' | 'seek_fwd' | 'seek_back' | 'morph_island' | 'cycle_shape') => void) => () => void;
 
-  // Creative Exports (PNG / WebM / MP4)
+  // Windows System, Media Keys, Diagnostics & Power
+  getSystemInfo: () => Promise<SystemDiagnosticInfo>;
+  onGlobalMediaCommand: (cb: (cmd: 'toggle' | 'next' | 'prev' | 'island' | 'mini') => void) => () => void;
+  onPowerStatus: (cb: (ev: { onBattery: boolean; notice: string }) => void) => () => void;
+
+  // Lyrics multi-provider variants, Song Versions, Romanize with scripts
+  searchLyricsVariants: (song: Song, customQuery?: string) => Promise<LyricsRecord[]>;
+  romanizeLinesWithScripts: (lines: string[], scripts?: RomanizeScripts) => Promise<string[]>;
+  getSongVersions: (song: Song) => Promise<Song[]>;
+
+  // Universal Importer/Exporter, Playlist Cover, Audio Copies, Cache & History management
+  pickAndPreviewPlaylistFile: () => Promise<FileImportPreview>;
+  importMappedPlaylistRows: (opts: {
+    playlistName: string;
+    rows: Array<{ title: string; artist?: string; link?: string }>;
+  }) => Promise<{ ok: boolean; playlist?: Playlist; matched: number; failed: number; error?: string }>;
+  exportPlaylistToFile: (playlistId: string, format: 'csv' | 'm3u8') => Promise<{ ok: boolean; path?: string; error?: string }>;
+  saveAudioCopies: (songs: Song[], format: 'm4a' | 'opus') => Promise<{ ok: boolean; saved: number; folder?: string; error?: string }>;
+  setPlaylistCover: (playlistId: string, dataUrl: string | null) => Promise<void>;
+  getStorageStats: () => Promise<StorageStats>;
+  pickDownloadFolder: () => Promise<{ ok: boolean; folder?: string; error?: string }>;
+  clearRarelyPlayedDownloads: () => Promise<{ removed: number }>;
+  undoLastRestore: () => Promise<{ ok: boolean; error?: string }>;
+  deleteHistoryMatching: (query: string) => Promise<{ removed: number }>;
+
+  // Live Room 2.0 requests, vote-skip, moderation
+  requestLiveSong: (song: Song) => Promise<{ ok: boolean; error?: string }>;
+  approveLiveRequest: (requestId: string) => Promise<void>;
+  dismissLiveRequest: (requestId: string) => Promise<void>;
+  voteSkipLiveSong: () => Promise<{ skipped: boolean; votes: number; needed: number }>;
+  pinLiveChatMessage: (messageId: string) => Promise<void>;
+  regenerateLiveRoomCode: () => Promise<LiveRoomState>;
+
+  // Creative Exports (PNG / WebM / MP4 / WAV)
   saveExportFile: (opts: {
     defaultName: string;
     dataBase64: string;
-    kind: 'png' | 'webm' | 'mp4';
+    kind: 'png' | 'webm' | 'mp4' | 'wav';
   }) => Promise<{ ok: boolean; path?: string; error?: string }>;
 }

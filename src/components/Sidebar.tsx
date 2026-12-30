@@ -3,11 +3,13 @@ import type { NavTab } from '@shared/types';
 import { useApp } from '../context/AppContext';
 import {
   IconClock,
+  IconDj,
   IconEq,
   IconHome,
   IconIsland,
   IconLibrary,
   IconLogin,
+  IconMini,
   IconPin,
   IconRelease,
   IconSearch,
@@ -37,6 +39,8 @@ export function Sidebar({ onOpenPlaylist }: SidebarProps) {
     updateState,
     islandOpen,
     toggleDesktopIsland,
+    miniPlayerOpen,
+    toggleMiniPlayer,
     liveState,
   } = useApp();
 
@@ -52,6 +56,7 @@ export function Sidebar({ onOpenPlaylist }: SidebarProps) {
 
   const studioNav: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
     { id: 'eq', label: copy.nav.eq, icon: <IconEq size={18} /> },
+    { id: 'dj', label: isId ? 'Meja DJ' : 'DJ Table', icon: <IconDj size={18} /> },
     { id: 'studio', label: isId ? 'Poster & Kartu' : 'Poster & Cards', icon: <IconStudio size={18} /> },
     {
       id: 'social',
@@ -110,10 +115,19 @@ export function Sidebar({ onOpenPlaylist }: SidebarProps) {
           type="button"
           className={`nav-item${islandOpen ? ' active' : ''}`}
           onClick={toggleDesktopIsland}
-          title={isId ? 'Desktop Island (Mini melayang)' : 'Desktop Island (Floating mini)'}
+          title={isId ? 'Desktop Island (Ctrl+Alt+I)' : 'Desktop Island (Ctrl+Alt+I)'}
         >
           <IconIsland size={18} />
           <span className="nav-item-text">Desktop Island</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-item${miniPlayerOpen ? ' active' : ''}`}
+          onClick={toggleMiniPlayer}
+          title={isId ? 'Pemutar Mini melayang (Ctrl+Alt+M)' : 'Floating Mini Player (Ctrl+Alt+M)'}
+        >
+          <IconMini size={18} />
+          <span className="nav-item-text">{isId ? 'Pemutar Mini' : 'Mini Player'}</span>
         </button>
       </div>
 
