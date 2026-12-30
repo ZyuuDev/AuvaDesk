@@ -1,103 +1,112 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type {
-  BedtimeConfig,
   EqUserPreset,
   LoudnessTargetLufs,
-  SleepStopMode,
   SoundStylePresetId,
   SpeakerProfileId,
   StemMode,
 } from '@shared/types';
 import { AUTOEQ_PRESETS, EQ_FREQUENCIES } from '@shared/autoeq';
-import {
-  audioDsp,
-  SOUND_STYLE_PRESETS,
-  SPEAKER_PROFILES,
-} from '../audio/dspEngine';
+import { audioDsp, SOUND_STYLE_PRESETS, SPEAKER_PROFILES } from '../audio/dspEngine';
 import { useApp } from '../context/AppContext';
-import { formatTime } from '../utils/format';
-import { IconCheck, IconTimer } from '../components/Icons';
+import { IconBack, IconCheck } from '../components/Icons';
 
-const DEFAULT_BEDTIME: BedtimeConfig = {
-  enabled: false,
-  timeHHMM: '23:00',
-  days: [0, 1, 2, 3, 4, 5, 6],
-  stopMode: 'fade',
-};
-
-const DAY_LABELS_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-const DAY_LABELS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-/** Custom acoustic waveform SVG curves matching ref_12_eq_real.png */
+/** Exact full-width acoustic waveform SVG curves matching ref_12_eq_real.png */
 function SoundStyleCurveSvg({ id, active }: { id: SoundStylePresetId; active: boolean }) {
   const stroke = active ? '#111316' : '#eff1f5';
-  const muted = active ? 'rgba(17,19,22,0.35)' : 'rgba(239,241,245,0.35)';
+  const muted = active ? 'rgba(17,19,22,0.34)' : 'rgba(239,241,245,0.34)';
   return (
-    <svg viewBox="0 0 180 56" width="100%" height="52" fill="none" aria-hidden="true">
+    <svg viewBox="0 0 240 60" width="100%" height="52" fill="none" preserveAspectRatio="none" aria-hidden="true">
       {id === 'asli' && (
         <>
-          <line x1="6" y1="28" x2="174" y2="28" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
-          <circle cx="90" cy="28" r="4.5" fill={stroke} />
+          <line x1="0" y1="30" x2="240" y2="30" stroke={stroke} strokeWidth="2.2" />
+          <circle cx="120" cy="30" r="4.8" fill={stroke} />
         </>
       )}
       {id === 'bass_tebal' && (
-        <path d="M6 32 C 26 8, 48 8, 66 28 C 84 48, 106 48, 124 28 C 142 10, 162 12, 174 28" stroke={stroke} strokeWidth="3.2" strokeLinecap="round" />
+        <path
+          d="M0 32 C 28 4, 62 4, 92 30 C 122 56, 154 56, 184 30 C 206 10, 224 10, 240 28"
+          stroke={stroke}
+          strokeWidth="3.6"
+          strokeLinecap="round"
+        />
       )}
       {id === 'jernih' && (
         <>
-          <path d="M6 42 L 62 42 C 76 42, 82 14, 90 14 C 98 14, 104 42, 118 42 L 174 42" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
-          <circle cx="90" cy="11" r="3" fill={stroke} />
+          <path
+            d="M0 44 L 84 44 C 102 44, 110 15, 120 15 C 130 15, 138 44, 156 44 L 240 44"
+            stroke={stroke}
+            strokeWidth="2.3"
+            strokeLinecap="round"
+          />
+          <circle cx="120" cy="11" r="3.4" fill={stroke} />
         </>
       )}
       {id === 'lirih' && (
         <>
-          <path d="M6 34 Q 26 24, 46 34 T 86 34 T 126 34 T 166 32" stroke={stroke} strokeWidth="2" strokeLinecap="round" />
-          <path d="M164 10 A 8 8 0 1 0 172 22 A 6 6 0 1 1 164 10 Z" stroke={stroke} strokeWidth="1.8" />
+          <path
+            d="M0 38 Q 28 28, 56 38 T 112 38 T 168 38 T 224 36 L 240 35"
+            stroke={stroke}
+            strokeWidth="2.1"
+            strokeLinecap="round"
+          />
+          <path
+            d="M214 11 A 9 9 0 1 0 225 23 A 7 7 0 1 1 214 11 Z"
+            stroke={stroke}
+            strokeWidth="1.9"
+            strokeLinejoin="round"
+          />
         </>
       )}
       {id === 'konser' && (
         <>
-          <line x1="6" y1="46" x2="174" y2="46" stroke={muted} strokeWidth="1.6" />
-          <path d="M64 46 A 26 26 0 0 1 116 46" stroke={stroke} strokeWidth="2" />
-          <path d="M48 46 A 42 42 0 0 1 132 46" stroke={stroke} strokeWidth="1.6" opacity="0.7" />
-          <path d="M32 46 A 58 58 0 0 1 148 46" stroke={stroke} strokeWidth="1.3" opacity="0.4" />
+          <line x1="0" y1="48" x2="240" y2="48" stroke={muted} strokeWidth="1.6" />
+          <path d="M98 48 A 22 22 0 0 1 142 48" stroke={stroke} strokeWidth="2.2" />
+          <path d="M80 48 A 40 40 0 0 1 160 48" stroke={stroke} strokeWidth="1.8" opacity="0.72" />
+          <path d="M60 48 A 60 60 0 0 1 180 48" stroke={stroke} strokeWidth="1.5" opacity="0.46" />
+          <path d="M40 48 A 80 80 0 0 1 200 48" stroke={stroke} strokeWidth="1.2" opacity="0.26" />
         </>
       )}
       {id === 'keliling' && (
         <>
-          <ellipse cx="90" cy="28" rx="64" ry="18" stroke={muted} strokeWidth="1.8" />
-          <circle cx="90" cy="28" r="6" fill={muted} />
-          <circle cx="140" cy="39" r="4.5" fill={stroke} />
+          <ellipse cx="120" cy="30" rx="76" ry="19" stroke={muted} strokeWidth="1.8" />
+          <circle cx="120" cy="30" r="6.2" fill={muted} />
+          <circle cx="176" cy="42" r="5" fill={stroke} />
         </>
       )}
       {id === 'lofi' && (
-        <path
-          d="M6 32 H18 V24 H30 V18 H44 V26 H58 V36 H72 V42 H88 V34 H102 V22 H118 V16 H134 V28 H148 V38 H162 V32 H174"
-          stroke={stroke}
-          strokeWidth="2.2"
-          strokeLinejoin="miter"
-        />
+        <>
+          <path
+            d="M0 32 H16 V24 H30 V16 H48 V22 H62 V32 H76 V40 H94 V46 H112 V38 H128 V28 H144 V18 H162 V14 H178 V24 H194 V34 H210 V42 H226 V36 H240"
+            stroke={stroke}
+            strokeWidth="2.2"
+            strokeLinejoin="miter"
+          />
+          <rect x="38" y="10" width="3.5" height="3.5" fill={stroke} />
+          <rect x="102" y="48" width="3.5" height="3.5" fill={stroke} />
+          <rect x="168" y="8" width="3.5" height="3.5" fill={stroke} />
+        </>
       )}
       {id === 'slowed_reverb' && (
         <>
-          <path d="M6 30 C 34 8, 60 8, 90 28 C 120 48, 146 46, 174 26" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" />
-          <path d="M16 32 C 44 12, 70 12, 100 30 C 128 48, 152 44, 174 28" stroke={muted} strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M26 34 C 54 16, 80 16, 110 32 C 134 46, 156 42, 174 30" stroke={muted} strokeWidth="1.3" strokeLinecap="round" opacity="0.6" />
+          <path d="M0 30 C 38 6, 76 6, 114 30 C 152 54, 192 52, 240 26" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M16 32 C 54 10, 92 10, 130 32 C 166 54, 204 50, 240 28" stroke={muted} strokeWidth="1.9" strokeLinecap="round" />
+          <path d="M32 34 C 70 14, 108 14, 146 34 C 180 52, 214 48, 240 31" stroke={muted} strokeWidth="1.4" strokeLinecap="round" opacity="0.58" />
         </>
       )}
       {id === 'sped_up' && (
         <path
-          d="M6 28 Q 16 10, 26 28 T 46 28 T 66 28 T 86 28 T 106 28 T 126 28 T 146 28 T 166 28"
+          d="M0 30 Q 16 8, 32 30 T 64 30 T 96 30 T 128 30 T 160 30 T 192 30 T 224 30 L 240 18"
           stroke={stroke}
-          strokeWidth="2.2"
+          strokeWidth="2.3"
           strokeLinecap="round"
         />
       )}
       {id === 'nightcore' && (
         <path
-          d="M6 28 Q 12 12, 18 28 T 30 28 T 42 28 T 54 28 T 66 28 T 78 28 T 90 28 T 102 28 T 114 28 T 126 28 T 138 28 T 150 28 T 162 28 T 174 28"
+          d="M0 30 Q 9 14, 18 30 T 36 30 T 54 30 T 72 30 T 90 30 T 108 30 T 126 30 T 144 30 T 162 30 T 180 30 T 198 30 T 216 30 T 234 30 L 240 22"
           stroke={stroke}
-          strokeWidth="2.1"
+          strokeWidth="2.2"
           strokeLinecap="round"
         />
       )}
@@ -109,35 +118,31 @@ export function EqView() {
   const {
     settings,
     updateSettings,
-    copy,
-    setActiveTab,
+    goBack,
     isPlaying,
-    sleepRemainingSec,
-    sleepEndOfTrack,
-    setSleepTimerMinutes,
-    extendSleepTimer,
     audioOutputs,
     refreshAudioOutputs,
     selectAudioOutput,
     showToast,
   } = useApp();
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const eq = settings.eq;
   const isId = settings.language === 'id';
 
   const [comparingDry, setComparingDry] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
-  const [customMin, setCustomMin] = useState('20');
-  const [octaveMode, setOctaveMode] = useState<'low' | 'normal' | 'high'>('normal');
+  const [showAdvancedEq, setShowAdvancedEq] = useState(false);
 
-  const bedtime: BedtimeConfig = { ...DEFAULT_BEDTIME, ...(settings.bedtime ?? {}) };
   const activeStyle: SoundStylePresetId = eq.soundStyle || 'asli';
   const activeSpeaker: SpeakerProfileId = eq.speakerProfile || 'none';
   const activeStem: StemMode = eq.stemMode || 'full';
   const activeLufs: LoudnessTargetLufs = eq.loudnessTargetLufs ?? -14;
+  const pitchSemi = eq.pitchSemitones ?? 0;
   const userPresets: EqUserPreset[] = settings.userEqPresets ?? [];
 
   useEffect(() => {
+    if (!showAdvancedEq) return;
     let raf = 0;
     const draw = () => {
       const canvas = canvasRef.current;
@@ -165,7 +170,7 @@ export function EqView() {
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [isPlaying]);
+  }, [isPlaying, showAdvancedEq]);
 
   const patchEq = (patch: Partial<typeof eq>) => {
     updateSettings({ eq: { ...eq, ...patch } });
@@ -184,17 +189,36 @@ export function EqView() {
       bassWarmthDb: def.bassWarmthDb,
       playbackRate: def.playbackRate,
       preservesPitch: def.preservesPitch,
+      pitchSemitones: 0,
     });
   };
 
-  const startCompareDry = () => {
-    setComparingDry(true);
-    audioDsp.setCompareDryBypass(true);
+  const resetAllSound = () => {
+    patchEq({
+      enabled: false,
+      soundStyle: 'asli',
+      speakerProfile: 'none',
+      stemMode: 'full',
+      presetId: 'flat',
+      presetName: 'Asli',
+      preampDb: 0,
+      bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      roomWet: 0,
+      bassWarmthDb: 0,
+      playbackRate: 1.0,
+      pitchSemitones: 0,
+      preservesPitch: true,
+    });
+    showToast(isId ? 'Semua pengaturan suara diatur ulang.' : 'All sound settings reset.');
   };
-  const stopCompareDry = () => {
-    setComparingDry(false);
-    audioDsp.setCompareDryBypass(false);
-  };
+
+  const isModified =
+    activeStyle !== 'asli' ||
+    activeSpeaker !== 'none' ||
+    activeStem !== 'full' ||
+    eq.roomWet > 0.01 ||
+    Math.abs(eq.playbackRate - 1) > 0.01 ||
+    pitchSemi !== 0;
 
   const handleImportAutoEq = async () => {
     const res = await window.auva.importAutoEqFile();
@@ -230,94 +254,78 @@ export function EqView() {
     showToast(isId ? `Preset "${name}" disimpan.` : `Preset "${name}" saved.`);
   };
 
-  const toggleBedtimeDay = (dayIdx: number) => {
-    const nextDays = bedtime.days.includes(dayIdx)
-      ? bedtime.days.filter((d) => d !== dayIdx)
-      : [...bedtime.days, dayIdx].sort((a, b) => a - b);
-    updateSettings({ bedtime: { ...bedtime, days: nextDays } });
-  };
+  const reverbPct = Math.round((eq.roomWet / 0.65) * 100);
+  const varispeedPct = ((eq.playbackRate - 0.65) / (1.5 - 0.65)) * 100;
+  const speedPct = ((eq.playbackRate - 0.6) / (1.5 - 0.6)) * 100;
+  const pitchPct = ((pitchSemi + 6) / 12) * 100;
 
   return (
-    <div className="stage-inner">
-      {/* Header matching ref_12_eq_real.png: circular '<' + giant 'Suara' */}
-      <div className="page-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <button type="button" className="circle-glass-btn" onClick={() => setActiveTab('home')} aria-label="Back">
-            &lsaquo;
+    <div className="page-stack">
+      {/* CLEAN HEADER MATCHING ref_12_eq_real.png: circular '<' + giant 'Suara' */}
+      <div className="page-header-row">
+        <div className="page-header-left">
+          <button type="button" className="circle-back-btn" onClick={goBack} aria-label="Kembali">
+            <IconBack size={18} />
           </button>
           <h1 className="display-title">{isId ? 'Suara' : 'Sound'}</h1>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={`btn-secondary${comparingDry ? ' active' : ''}`}
-            onMouseDown={startCompareDry}
-            onMouseUp={stopCompareDry}
-            onMouseLeave={stopCompareDry}
-          >
-            {comparingDry ? (isId ? 'Asli Aktif' : 'Dry Active') : isId ? 'Dengar Asli (Tahan)' : 'Hold to Compare'}
-          </button>
-          <button type="button" className="btn-secondary" onClick={handleImportAutoEq}>
-            {copy.eq.importAutoEq}
-          </button>
-          <button
-            type="button"
-            className={`toggle-switch${eq.enabled ? ' on' : ''}`}
-            role="switch"
-            aria-checked={eq.enabled}
-            aria-label={copy.eq.enableEq}
-            onClick={() => patchEq({ enabled: !eq.enabled })}
-          >
-            <span className="toggle-thumb" />
-          </button>
-        </div>
+
+        {isModified && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className={`btn-secondary${comparingDry ? ' active' : ''}`}
+              onPointerDown={() => {
+                setComparingDry(true);
+                audioDsp.setCompareDryBypass(true);
+              }}
+              onPointerUp={() => {
+                setComparingDry(false);
+                audioDsp.setCompareDryBypass(false);
+              }}
+              onPointerLeave={() => {
+                if (comparingDry) {
+                  setComparingDry(false);
+                  audioDsp.setCompareDryBypass(false);
+                }
+              }}
+              title={isId ? 'Tahan untuk membandingkan' : 'Hold to compare'}
+            >
+              {comparingDry ? (isId ? 'ASLI' : 'DRY') : (isId ? 'Dengar asli' : 'Hold to compare')}
+            </button>
+            <button type="button" className="btn-secondary" onClick={resetAllSound}>
+              {isId ? 'Atur ulang semua' : 'Reset all'}
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* 1. GAYA SUARA: 2x5 Visual Waveform SVG Cards (exact ref_12_eq_real.png!) */}
-      <section>
-        <div className="section-header">
-          <h2 className="section-title">{isId ? 'Gaya suara' : 'Sound styles'}</h2>
-          <div className="tab-bar" role="group" aria-label="Stem Mode">
-            {(
-              [
-                ['full', isId ? 'Utuh' : 'Full'],
-                ['vocal', isId ? 'Vokal' : 'Vocals'],
-                ['music', isId ? 'Musik (Karaoke)' : 'Karaoke'],
-                ['no_bass', isId ? 'Tanpa bass' : 'No bass'],
-              ] as Array<[StemMode, string]>
-            ).map(([sm, lbl]) => (
-              <button
-                key={sm}
-                type="button"
-                className={`tab-btn${activeStem === sm ? ' active' : ''}`}
-                style={{ padding: '6px 14px', fontSize: 12.5 }}
-                onClick={() => patchEq({ enabled: sm !== 'full' || eq.enabled, stemMode: sm })}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-        </div>
-
+      {/* SECTION 1: GAYA SUARA (exact 2x5 wide edge-to-edge SVG waveform cards!) */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 className="section-title">{isId ? 'Gaya suara' : 'Sound style'}</h2>
         <div className="sound-wave-grid">
           {SOUND_STYLE_PRESETS.map((st) => {
-            const isAct = activeStyle === st.id;
+            const active = activeStyle === st.id;
             return (
               <button
                 key={st.id}
                 type="button"
-                className={`sound-wave-card${isAct ? ' active' : ''}`}
+                className={`sound-wave-card${active ? ' active' : ''}`}
                 onClick={() => applySoundStyle(st.id)}
               >
-                <SoundStyleCurveSvg id={st.id} active={isAct} />
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 15 }}>{st.id === 'keliling' ? '8D' : isId ? st.nameId : st.nameEn}</strong>
-                    {isAct && <IconCheck size={15} />}
+                <div className="sound-wave-svg-wrap">
+                  <SoundStyleCurveSvg id={st.id} active={active} />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 800, fontSize: 15, lineHeight: 1.2 }}>
+                      {isId ? st.nameId : st.nameEn}
+                    </div>
+                    <div className="setting-desc" style={{ marginTop: 3, fontSize: 11.5, lineHeight: 1.3 }}>
+                      {isId ? st.descId : st.descEn}
+                    </div>
                   </div>
-                  <div className="setting-desc" style={{ fontSize: 12, marginTop: 3 }}>
-                    {isId ? st.descId : st.descEn}
-                  </div>
+                  {active && <IconCheck size={16} />}
                 </div>
               </button>
             );
@@ -325,311 +333,372 @@ export function EqView() {
         </div>
       </section>
 
-      {/* 2. Efek & Kecepatan dan nada (2-Column Glass Cards matching ref_12_eq_real.png) */}
-      <div className="eq-layout">
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* SECTION 2: EXACT 2-COLUMN EFEK + KECEPATAN DAN NADA WITH THUMB-LESS WHITE BAR SLIDERS */}
+      <section className="eq-layout">
+        <div className="panel-card">
           <h2 className="section-title">{isId ? 'Efek' : 'Effects'}</h2>
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600 }}>
               <span>Reverb</span>
-              <span style={{ color: 'var(--ink-muted)' }}>{eq.roomWet === 0 ? (isId ? 'Mati' : 'Off') : `${Math.round(eq.roomWet * 100)}%`}</span>
+              <span style={{ color: 'var(--ink-muted)' }}>
+                {eq.roomWet <= 0.01 ? (isId ? 'Mati' : 'Off') : `${reverbPct}%`}
+              </span>
             </div>
-            <input
-              type="range"
-              className="seek-range"
-              min={0}
-              max={0.65}
-              step={0.02}
-              value={eq.roomWet}
-              onChange={(e) => patchEq({ enabled: true, roomWet: parseFloat(e.target.value) })}
-            />
+            <div className="bar-slider-wrap thick">
+              <div className="bar-slider-track">
+                <div className="bar-slider-fill" style={{ width: `${Math.max(0, Math.min(100, reverbPct))}%` }} />
+              </div>
+              <input
+                type="range"
+                className="bar-slider-input"
+                min={0}
+                max={0.65}
+                step={0.02}
+                value={eq.roomWet}
+                onChange={(e) => patchEq({ enabled: true, roomWet: parseFloat(e.target.value) })}
+                aria-label="Reverb"
+              />
+            </div>
           </div>
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600 }}>
               <span>Slowed / sped up</span>
-              <span style={{ color: 'var(--ink-muted)' }}>{eq.playbackRate === 1 ? 'Normal' : `${eq.playbackRate.toFixed(2)}x`}</span>
+              <span style={{ color: 'var(--ink-muted)' }}>
+                {Math.abs(eq.playbackRate - 1) < 0.01 && eq.preservesPitch
+                  ? 'Normal'
+                  : `${eq.playbackRate > 1 ? '+' : ''}${Math.round((eq.playbackRate - 1) * 100)}%`}
+              </span>
             </div>
-            <input
-              type="range"
-              className="seek-range"
-              min={0.6}
-              max={1.5}
-              step={0.02}
-              value={eq.playbackRate}
-              onChange={(e) => patchEq({ playbackRate: parseFloat(e.target.value), preservesPitch: false })}
-            />
-            <div className="setting-desc" style={{ marginTop: 8 }}>
+            <div className="bar-slider-wrap thick">
+              <div className="bar-slider-track">
+                <div className="bar-slider-fill" style={{ width: `${Math.max(0, Math.min(100, varispeedPct))}%` }} />
+              </div>
+              <input
+                type="range"
+                className="bar-slider-input"
+                min={0.65}
+                max={1.5}
+                step={0.02}
+                value={eq.playbackRate}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  patchEq({ enabled: true, playbackRate: v, preservesPitch: Math.abs(v - 1) < 0.01 });
+                }}
+                aria-label="Slowed or sped up"
+              />
+            </div>
+            <div className="setting-desc">
               {isId ? 'Mengubah tempo dan nada sekaligus.' : 'Changes tempo and pitch together.'}
             </div>
           </div>
-        </section>
+        </div>
 
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <h2 className="section-title">{isId ? 'Kecepatan dan nada' : 'Speed and pitch'}</h2>
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>
+        <div className="panel-card">
+          <h2 className="section-title">{isId ? 'Kecepatan dan nada' : 'Speed & pitch'}</h2>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600 }}>
               <span>{isId ? 'Kecepatan' : 'Speed'}</span>
-              <span style={{ color: 'var(--ink-muted)' }}>{eq.playbackRate.toFixed(1)}x</span>
+              <span style={{ color: 'var(--ink-muted)' }}>{eq.playbackRate.toFixed(1).replace('.', ',')}×</span>
             </div>
-            <input
-              type="range"
-              className="seek-range"
-              min={0.5}
-              max={2.0}
-              step={0.05}
-              value={eq.playbackRate}
-              onChange={(e) => patchEq({ playbackRate: parseFloat(e.target.value), preservesPitch: true })}
-            />
-          </div>
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, marginBottom: 8 }}>
-              <span>{isId ? 'Kehangatan Bass' : 'Bass Warmth'}</span>
-              <span style={{ color: 'var(--ink-muted)' }}>{eq.bassWarmthDb === 0 ? 'Asli' : `${eq.bassWarmthDb > 0 ? '+' : ''}${eq.bassWarmthDb} dB`}</span>
+            <div className="bar-slider-wrap thick">
+              <div className="bar-slider-track">
+                <div className="bar-slider-fill" style={{ width: `${Math.max(0, Math.min(100, speedPct))}%` }} />
+              </div>
+              <input
+                type="range"
+                className="bar-slider-input"
+                min={0.6}
+                max={1.5}
+                step={0.05}
+                value={eq.playbackRate}
+                onChange={(e) => patchEq({ playbackRate: parseFloat(e.target.value), preservesPitch: true })}
+                aria-label="Kecepatan"
+              />
             </div>
-            <input
-              type="range"
-              className="seek-range"
-              min={-6}
-              max={10}
-              step={1}
-              value={eq.bassWarmthDb}
-              onChange={(e) => patchEq({ enabled: true, bassWarmthDb: parseInt(e.target.value, 10) })}
-            />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{isId ? 'Oktaf' : 'Octave'}</span>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600 }}>
+              <span>{isId ? 'Nada' : 'Pitch'}</span>
+              <span style={{ color: 'var(--ink-muted)' }}>
+                {pitchSemi === 0 ? 'Asli' : `${pitchSemi > 0 ? '+' : ''}${pitchSemi} semiton`}
+              </span>
+            </div>
+            <div className="bar-slider-wrap thick">
+              <div className="bar-slider-track">
+                <div className="bar-slider-fill" style={{ width: `${Math.max(0, Math.min(100, pitchPct))}%` }} />
+              </div>
+              <input
+                type="range"
+                className="bar-slider-input"
+                min={-6}
+                max={6}
+                step={1}
+                value={pitchSemi}
+                onChange={(e) => {
+                  const st = parseInt(e.target.value, 10);
+                  const rateFromSemi = Number(Math.pow(2, st / 12).toFixed(3));
+                  patchEq({
+                    enabled: true,
+                    pitchSemitones: st,
+                    playbackRate: st === 0 ? 1.0 : rateFromSemi,
+                    preservesPitch: st === 0,
+                  });
+                }}
+                aria-label="Nada"
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+            <span style={{ fontSize: 13.5, fontWeight: 600 }}>{isId ? 'Oktaf' : 'Octave'}</span>
             <div className="tab-bar">
               {(
                 [
-                  ['low', isId ? 'Lebih rendah' : 'Lower', 0.84],
-                  ['normal', 'Asli', 1.0],
-                  ['high', isId ? 'Lebih tinggi' : 'Higher', 1.18],
-                ] as const
-              ).map(([k, lbl, rate]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`tab-btn${octaveMode === k ? ' active' : ''}`}
-                  style={{ padding: '6px 14px', fontSize: 12.5 }}
-                  onClick={() => {
-                    setOctaveMode(k);
-                    patchEq({ playbackRate: rate, preservesPitch: false });
-                  }}
-                >
-                  {lbl}
-                </button>
-              ))}
+                  [-4, isId ? 'Lebih rendah' : 'Lower'],
+                  [0, isId ? 'Asli' : 'Original'],
+                  [4, isId ? 'Lebih tinggi' : 'Higher'],
+                ] as Array<[number, string]>
+              ).map(([semi, lbl]) => {
+                const active = (semi === 0 && pitchSemi === 0) || (semi < 0 && pitchSemi < 0) || (semi > 0 && pitchSemi > 0);
+                return (
+                  <button
+                    key={semi}
+                    type="button"
+                    className={`tab-btn${active ? ' active' : ''}`}
+                    onClick={() => {
+                      const rate = semi === 0 ? 1.0 : Number(Math.pow(2, semi / 12).toFixed(3));
+                      patchEq({ enabled: semi !== 0, pitchSemitones: semi, playbackRate: rate, preservesPitch: semi === 0 });
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
-      {/* 3. Profil Speaker + Perangkat Output & LUFS */}
-      <div className="eq-layout">
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h2 className="section-title">{isId ? 'Profil Speaker & Lingkungan' : 'Speaker & Environment Profiles'}</h2>
+      {/* SECTION 3: PROFIL PERANGKAT, STEM & NORMALISASI */}
+      <section className="eq-layout">
+        <div className="panel-card">
+          <h2 className="section-title">{isId ? 'Profil lingkungan & speaker' : 'Speaker & environment'}</h2>
           <div className="preset-chips">
             {SPEAKER_PROFILES.map((sp) => (
               <button
                 key={sp.id}
                 type="button"
                 className={`preset-chip${activeSpeaker === sp.id ? ' active' : ''}`}
-                onClick={() => patchEq({ enabled: sp.id !== 'none' || eq.enabled, speakerProfile: sp.id })}
+                onClick={() => patchEq({ enabled: sp.id !== 'none' || activeStyle !== 'asli', speakerProfile: sp.id })}
+                title={isId ? sp.descId : sp.descEn}
               >
                 {isId ? sp.nameId : sp.nameEn}
               </button>
             ))}
           </div>
-        </section>
 
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 className="section-title">{isId ? 'Perangkat Output & Kenyaringan' : 'Audio Output & Loudness'}</h2>
-            <button type="button" className="btn-ghost" onClick={refreshAudioOutputs}>
-              {isId ? 'Segarkan' : 'Refresh'}
-            </button>
-          </div>
-          <select
-            className="select-input"
-            style={{ width: '100%' }}
-            value={settings.audioOutputDeviceId || 'default'}
-            onChange={(e) => selectAudioOutput(e.target.value)}
-          >
-            <option value="default">{isId ? 'Ikuti Windows (Bawaan)' : 'Follow Windows (Default)'}</option>
-            {audioOutputs.map((dev) => (
-              <option key={dev.deviceId} value={dev.deviceId}>{dev.label}</option>
-            ))}
-          </select>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span className="setting-label" style={{ fontSize: 13 }}>Target LUFS</span>
-            <div className="preset-chips">
-              {([-14, -16, -20, -23] as LoudnessTargetLufs[]).map((lufs) => (
+          <div className="setting-row" style={{ paddingBottom: 0 }}>
+            <div>
+              <div className="setting-label">{isId ? 'Pemisah stem langsung' : 'Live stem isolation'}</div>
+              <div className="setting-desc">{isId ? 'Pisahkan vokal, karaoke, atau kurangi bass.' : 'Isolate vocals, karaoke, or cut bass.'}</div>
+            </div>
+            <div className="tab-bar">
+              {(
+                [
+                  ['full', 'Utuh'],
+                  ['vocal', 'Vokal'],
+                  ['music', 'Musik'],
+                  ['no_bass', 'Tanpa bass'],
+                ] as Array<[StemMode, string]>
+              ).map(([m, lbl]) => (
                 <button
-                  key={lufs}
+                  key={m}
                   type="button"
-                  className={`preset-chip${activeLufs === lufs ? ' active' : ''}`}
-                  onClick={() => patchEq({ loudnessNormalize: true, loudnessTargetLufs: lufs })}
+                  className={`tab-btn${activeStem === m ? ' active' : ''}`}
+                  onClick={() => patchEq({ enabled: m !== 'full' || activeStyle !== 'asli', stemMode: m })}
                 >
-                  {lufs} LUFS
+                  {lbl}
                 </button>
               ))}
             </div>
           </div>
-        </section>
-      </div>
+        </div>
 
-      {/* 4. 10-Band EQ + Spectrum + Sleep Timer & Jam Tidur */}
-      <div className="eq-layout">
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 className="section-title">10-Band Equalizer</h2>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => patchEq({ enabled: false, presetId: 'flat', presetName: 'Flat', preampDb: 0, bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], soundStyle: 'asli' })}
-            >
-              Reset Flat
-            </button>
-          </div>
-          <canvas ref={canvasRef} width={520} height={70} className="spectrum-canvas" />
-          <div className="eq-sliders">
-            {EQ_FREQUENCIES.map((freq, idx) => (
-              <div key={freq} className="eq-band-col">
-                <span className="eq-db">{eq.bands[idx] > 0 ? `+${eq.bands[idx]}` : eq.bands[idx]}</span>
-                <div className="eq-vertical-wrap">
-                  <input
-                    type="range"
-                    className="eq-vertical"
-                    min={-12}
-                    max={12}
-                    step={0.5}
-                    value={eq.bands[idx]}
-                    onChange={(e) => {
-                      const next = [...eq.bands];
-                      next[idx] = parseFloat(e.target.value);
-                      patchEq({ enabled: true, presetId: 'custom', presetName: 'Custom', bands: next });
-                    }}
-                  />
-                </div>
-                <span className="eq-hz">{freq >= 1000 ? `${freq / 1000}k` : freq}</span>
-              </div>
-            ))}
-          </div>
+        <div className="panel-card">
+          <h2 className="section-title">{isId ? 'Kenyaringan & keluaran suara' : 'Loudness & output device'}</h2>
+
           <div className="preset-chips">
-            {AUTOEQ_PRESETS.slice(0, 6).map((p) => (
+            {(
+              [
+                [-14, 'Penuh (-14 LUFS)'],
+                [-16, 'Standar (-16 LUFS)'],
+                [-20, 'Tenang (-20 LUFS)'],
+                [-23, 'Malam (-23 LUFS)'],
+              ] as Array<[LoudnessTargetLufs, string]>
+            ).map(([lufs, lbl]) => (
               <button
-                key={p.id}
+                key={lufs}
                 type="button"
-                className={`preset-chip${eq.presetId === p.id ? ' active' : ''}`}
-                onClick={() => patchEq({ enabled: p.id !== 'flat', presetId: p.id, presetName: p.name, preampDb: p.preampDb, bands: [...p.bands] })}
+                className={`preset-chip${activeLufs === lufs ? ' active' : ''}`}
+                onClick={() => patchEq({ loudnessNormalize: true, loudnessTargetLufs: lufs })}
               >
-                {p.name}
+                {lbl}
               </button>
             ))}
           </div>
-          <form className="form-row" onSubmit={saveCustomPreset}>
-            <input
-              type="text"
-              className="text-input"
-              value={newPresetName}
-              onChange={(e) => setNewPresetName(e.target.value)}
-              placeholder={isId ? 'Simpan preset kustom...' : 'Save custom preset...'}
-            />
-            <button type="submit" className="btn-secondary" disabled={!newPresetName.trim()}>
-              {isId ? 'Simpan' : 'Save'}
-            </button>
-          </form>
-        </section>
 
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <h2 className="section-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-              <IconTimer size={18} /> {copy.eq.sleepTimer}
-            </h2>
-            {(sleepRemainingSec !== null || sleepEndOfTrack) && (
-              <span className="tanya-meta-chip">{sleepEndOfTrack ? 'Akhir lagu' : formatTime(sleepRemainingSec)}</span>
-            )}
-          </div>
-          <div className="preset-chips">
-            {[10, 15, 30, 45, 60].map((m) => (
-              <button key={m} type="button" className="preset-chip" onClick={() => setSleepTimerMinutes(m)}>
-                {m}m
-              </button>
-            ))}
-            <button type="button" className={`preset-chip${sleepEndOfTrack ? ' active' : ''}`} onClick={() => setSleepTimerMinutes('end')}>
-              {isId ? 'Akhir lagu' : 'End of track'}
-            </button>
-            {(sleepRemainingSec !== null || sleepEndOfTrack) && (
-              <>
-                <button type="button" className="preset-chip" onClick={() => extendSleepTimer(5)}>+5m</button>
-                <button type="button" className="preset-chip" onClick={() => extendSleepTimer(15)}>+15m</button>
-                <button type="button" className="preset-chip" onClick={() => setSleepTimerMinutes(null)}>Off</button>
-              </>
-            )}
-          </div>
-
-          <div className="form-row">
-            <input type="number" className="text-input" style={{ maxWidth: 110 }} min={1} max={240} value={customMin} onChange={(e) => setCustomMin(e.target.value)} />
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                const n = parseInt(customMin, 10);
-                if (n > 0) setSleepTimerMinutes(n);
-              }}
-            >
-              {isId ? 'Set Menit' : 'Set Min'}
-            </button>
-            <select
-              className="select-input"
-              value={settings.sleepStopMode || 'fade'}
-              onChange={(e) => updateSettings({ sleepStopMode: e.target.value as SleepStopMode })}
-            >
-              <option value="fade">{isId ? 'Mengecil pelan' : 'Fade out'}</option>
-              <option value="finish">{isId ? 'Tunggu lagu habis' : 'Finish track'}</option>
-              <option value="cut">{isId ? 'Berhenti langsung' : 'Cut immediately'}</option>
-            </select>
-          </div>
-
-          {/* Jam Tidur Terjadwal */}
-          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span className="setting-label">{isId ? 'Jam Tidur Terjadwal' : 'Scheduled Bedtime'}</span>
-              <button
-                type="button"
-                className={`toggle-switch${bedtime.enabled ? ' on' : ''}`}
-                role="switch"
-                aria-checked={bedtime.enabled}
-                onClick={() => updateSettings({ bedtime: { ...bedtime, enabled: !bedtime.enabled } })}
-              >
-                <span className="toggle-thumb" />
-              </button>
+          <div className="setting-row">
+            <div>
+              <div className="setting-label">{isId ? 'Perangkat output audio' : 'Audio output device'}</div>
+              <div className="setting-desc">{isId ? 'Arahkan suara ke speaker atau headphone tertentu.' : 'Route audio to a specific device.'}</div>
             </div>
-            <div className="form-row">
-              <input
-                type="time"
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <select
                 className="text-input"
-                style={{ maxWidth: 140 }}
-                value={bedtime.timeHHMM}
-                onChange={(e) => updateSettings({ bedtime: { ...bedtime, timeHHMM: e.target.value } })}
-              />
-              <div className="preset-chips">
-                {(isId ? DAY_LABELS_ID : DAY_LABELS_EN).map((lbl, idx) => (
-                  <button
-                    key={lbl}
-                    type="button"
-                    className={`preset-chip${bedtime.days.includes(idx) ? ' active' : ''}`}
-                    style={{ padding: '4px 9px', fontSize: 11.5 }}
-                    onClick={() => toggleBedtimeDay(idx)}
-                  >
-                    {lbl}
-                  </button>
+                style={{ height: 34, maxWidth: 210 }}
+                value={settings.audioOutputDeviceId || 'default'}
+                onFocus={refreshAudioOutputs}
+                onChange={(e) => selectAudioOutput(e.target.value)}
+              >
+                <option value="default">Ikuti Windows (Default)</option>
+                {audioOutputs.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
                 ))}
-              </div>
+              </select>
             </div>
           </div>
-        </section>
-      </div>
+
+          <div className="setting-row" style={{ paddingBottom: 0 }}>
+            <div>
+              <div className="setting-label">{isId ? 'Jeda saat headphone dicabut' : 'Pause when headphones disconnect'}</div>
+              <div className="setting-desc">{isId ? 'Otomatis menjeda lagu saat kabel atau Bluetooth terputus.' : 'Auto-pause on audio output removal.'}</div>
+            </div>
+            <button
+              type="button"
+              className={`toggle-switch${settings.pauseOnHeadphoneUnplug !== false ? ' on' : ''}`}
+              onClick={() => updateSettings({ pauseOnHeadphoneUnplug: !(settings.pauseOnHeadphoneUnplug !== false) })}
+            >
+              <span className="toggle-thumb" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 4: EQUALIZER 10-BAND & AUTOEQ (clean collapsible studio panel) */}
+      <section className="panel-card">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <h2 className="section-title">Equalizer 10-Band &amp; AutoEq</h2>
+            <p className="setting-desc">{eq.presetName || 'Datar'}</p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" className="btn-secondary" onClick={handleImportAutoEq}>
+              {isId ? 'Impor AutoEq (.txt)' : 'Import AutoEq (.txt)'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => setShowAdvancedEq((v) => !v)}>
+              {showAdvancedEq ? (isId ? 'Sembunyikan' : 'Hide') : (isId ? 'Buka 10-Band EQ' : 'Open 10-Band EQ')}
+            </button>
+            <button
+              type="button"
+              className={`toggle-switch${eq.enabled ? ' on' : ''}`}
+              onClick={() => patchEq({ enabled: !eq.enabled })}
+              aria-label="Aktifkan EQ"
+            >
+              <span className="toggle-thumb" />
+            </button>
+          </div>
+        </div>
+
+        {showAdvancedEq && (
+          <>
+            <canvas ref={canvasRef} className="spectrum-canvas" width={720} height={68} />
+
+            <div className="preset-chips">
+              {AUTOEQ_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={`preset-chip${eq.presetId === p.id ? ' active' : ''}`}
+                  onClick={() =>
+                    patchEq({
+                      enabled: true,
+                      presetId: p.id,
+                      presetName: p.name,
+                      preampDb: p.preampDb,
+                      bands: [...p.bands],
+                    })
+                  }
+                >
+                  {p.name}
+                </button>
+              ))}
+              {userPresets.map((up) => (
+                <button
+                  key={up.id}
+                  type="button"
+                  className={`preset-chip${eq.presetId === up.id ? ' active' : ''}`}
+                  onClick={() =>
+                    patchEq({
+                      enabled: true,
+                      presetId: up.id,
+                      presetName: up.name,
+                      preampDb: up.preampDb,
+                      bands: [...up.bands],
+                    })
+                  }
+                >
+                  {up.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="eq-sliders">
+              {EQ_FREQUENCIES.map((hz, idx) => (
+                <div key={hz} className="eq-band-col">
+                  <span className="eq-db">
+                    {eq.bands[idx] > 0 ? '+' : ''}
+                    {eq.bands[idx].toFixed(1)}
+                  </span>
+                  <div className="eq-vertical-wrap">
+                    <input
+                      type="range"
+                      className="eq-vertical"
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      value={eq.bands[idx]}
+                      onChange={(e) => {
+                        const next = [...eq.bands];
+                        next[idx] = parseFloat(e.target.value);
+                        patchEq({ enabled: true, presetId: 'custom', presetName: 'Kustom', bands: next });
+                      }}
+                    />
+                  </div>
+                  <span className="eq-hz">{hz >= 1000 ? `${hz / 1000}k` : hz}</span>
+                </div>
+              ))}
+            </div>
+
+            <form className="form-row" onSubmit={saveCustomPreset}>
+              <input
+                type="text"
+                className="text-input"
+                style={{ flex: 1 }}
+                value={newPresetName}
+                onChange={(e) => setNewPresetName(e.target.value)}
+                placeholder={isId ? 'Simpan kurva sebagai preset baru...' : 'Save curve as preset...'}
+              />
+              <button type="submit" className="btn-secondary">
+                {isId ? 'Simpan preset' : 'Save preset'}
+              </button>
+            </form>
+          </>
+        )}
+      </section>
     </div>
   );
 }

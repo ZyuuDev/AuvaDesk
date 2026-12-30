@@ -1,29 +1,45 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
+import { GlobalModals } from './components/GlobalModals';
 import { StageOverlays } from './components/Overlays';
 import { PlayerBar } from './components/PlayerBar';
 import { RightDrawer } from './components/RightDrawer';
 import { Sidebar } from './components/Sidebar';
 import { Titlebar } from './components/Titlebar';
+import { AlbumDetailView, ArtistDetailView } from './views/DetailViews';
 import { DjStudioView } from './views/DjStudioView';
 import { EqView } from './views/EqView';
 import { HomeView } from './views/HomeView';
 import { LibraryView } from './views/LibraryView';
-import { RilisView } from './views/RilisView';
-import { RoutinesView } from './views/RoutinesView';
 import { SearchView } from './views/SearchView';
 import { SettingsView } from './views/SettingsView';
 import { SocialView } from './views/SocialView';
-import { StudioView } from './views/StudioView';
+import {
+  DownloadsView,
+  HistoryView,
+  LocalMusicView,
+  RecapView,
+  StatsView,
+  StreakView,
+} from './views/SubPages';
+import {
+  AccountView,
+  GuessSongView,
+  ImportPlaylistView,
+  PerformanceView,
+} from './views/UtilitySubPages';
 import { YouView } from './views/YouView';
 
 function Shell() {
   const {
     activeTab,
     setActiveTab,
+    selectedPlaylistId,
+    setSelectedPlaylistId,
     settings,
     currentSong,
     homeFeed,
+    likedSongs,
     toast,
     updateState,
     downloadUpdate,
@@ -31,33 +47,54 @@ function Shell() {
     refreshLibrary,
     showToast,
   } = useApp();
-  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+
   const [quickPlModal, setQuickPlModal] = useState(false);
   const [quickPlName, setQuickPlName] = useState('');
   const isId = settings.language === 'id';
-
-  const handleOpenPlaylist = (playlistId: string) => {
-    setSelectedPlaylistId(playlistId);
-    setActiveTab('library');
-  };
 
   const showUpdateBanner =
     updateState.status === 'available' ||
     updateState.status === 'downloading' ||
     updateState.status === 'downloaded';
 
-  // Full-bleed atmospheric backdrop cover (active song or first home cover)
+  // Build crisp 2x2 mosaic tiles for Beranda & Playlist Detail (exact ref_01_beranda & ref_ui_full_01!)
+  const mosaicCovers = useMemo(() => {
+    const urls: string[] = [];
+    const pushUnique = (u?: string | null) => {
+      if (u && !urls.includes(u)) urls.push(u);
+    };
+    pushUnique(currentSong?.thumbnailUrl);
+    for (const sec of homeFeed?.sections ?? []) {
+      for (const it of sec.items) {
+        pushUnique(it.thumbnailUrl);
+        if (urls.length >= 4) break;
+      }
+      if (urls.length >= 4) break;
+    }
+    for (const s of likedSongs) {
+      pushUnique(s.thumbnailUrl);
+      if (urls.length >= 4) break;
+    }
+    while (urls.length > 0 && urls.length < 4) urls.push(urls[urls.length % urls.length]);
+    return urls.slice(0, 4);
+  }, [currentSong?.thumbnailUrl, homeFeed, likedSongs]);
+
   const backdropCover =
     currentSong?.thumbnailUrl ||
-    homeFeed?.sections?.[0]?.items?.[0]?.thumbnailUrl ||
+    mosaicCovers[0] ||
     null;
 
-  // Dedicated Fullscreen Hardware Studio Mode (matches ref_05_dj / ref_07_pengaturan Studio)
-  if (activeTab === 'dj') {
+  const useMosaicBackdrop =
+    (activeTab === 'home' || (activeTab === 'library' && Boolean(selectedPlaylistId))) &&
+    mosaicCovers.length >= 4;
+
+  // Dedicated Fullscreen Hardware Studio Mode (matches ref_05_dj)
+  if (activeTab === 'studio') {
     return (
       <div className="app-shell">
         <DjStudioView />
         <StageOverlays />
+        <GlobalModals />
         {toast && (
           <div className="toast" role="status" aria-live="polite">
             {toast}
@@ -69,22 +106,31 @@ function Shell() {
 
   return (
     <div className="app-shell">
-      {/* Full-bleed atmospheric cover backdrop behind entire window */}
-      <div className="app-ambient-backdrop" aria-hidden="true">
-        {settings.coverGlow && backdropCover && (
-          <img className="app-ambient-art" src={backdropCover} alt="" />
-        )}
-        <div className="app-ambient-scrim" />
-      </div>
+      {/* FULL-BLEED SHARP 2x2 COVER MOSAIC ON BERANDA & PLAYLIST DETAIL (ref_01_beranda, ref_ui_full_01)
+          OR COVER-TINTED ATMOSPHERIC BACKDROP ON ALL OTHER PAGES (ref_09..ref_13) */}
+      {settings.coverGlow && useMosaicBackdrop ? (
+        <div className="app-mosaic-backdrop" aria-hidden="true">
+          <div className="app-mosaic-grid">
+            {mosaicCovers.map((u, idx) => (
+              <img key={idx} className="app-mosaic-tile" src={u} alt="" />
+            ))}
+          </div>
+          <div className="app-mosaic-scrim" />
+        </div>
+      ) : (
+        <div className="app-ambient-backdrop" aria-hidden="true">
+          {settings.coverGlow && backdropCover && (
+            <img className="app-ambient-art" src={backdropCover} alt="" />
+          )}
+          <div className="app-ambient-scrim" />
+        </div>
+      )}
 
       {/* Floating Transparent Topbar */}
       <Titlebar />
 
       {/* Floating Left Liquid Glass Pill Navigation Rail */}
-      <Sidebar
-        onOpenPlaylist={handleOpenPlaylist}
-        onQuickCreatePlaylist={() => setQuickPlModal(true)}
-      />
+      <Sidebar onQuickCreatePlaylist={() => setQuickPlModal(true)} />
 
       {/* Full-bleed Scrollable Stage */}
       <div className="workspace">
@@ -109,7 +155,7 @@ function Shell() {
               <div style={{ display: 'flex', gap: 8 }}>
                 {updateState.status === 'available' && (
                   <button type="button" className="btn-primary" style={{ minHeight: 34, padding: '0 16px' }} onClick={downloadUpdate}>
-                    {isId ? 'Unduh Pembaruan' : 'Download Update'}
+                    {isId ? 'Unduh' : 'Download'}
                   </button>
                 )}
                 {updateState.status === 'downloaded' && (
@@ -129,24 +175,38 @@ function Shell() {
               onSelectPlaylist={setSelectedPlaylistId}
             />
           )}
-          {activeTab === 'you' && <YouView />}
-          {activeTab === 'eq' && <EqView />}
-          {activeTab === 'studio' && <StudioView />}
           {activeTab === 'social' && <SocialView />}
-          {activeTab === 'rilis' && <RilisView />}
-          {activeTab === 'routines' && <RoutinesView />}
+          {activeTab === 'you' && <YouView />}
           {activeTab === 'settings' && <SettingsView />}
+
+          {/* Dedicated Sub-Pages (100% mapped from bytecode!) */}
+          {activeTab === 'eq' && <EqView />}
+          {activeTab === 'stats' && <StatsView />}
+          {activeTab === 'streak' && <StreakView />}
+          {activeTab === 'recap' && <RecapView />}
+          {activeTab === 'history' && <HistoryView />}
+          {activeTab === 'downloads' && <DownloadsView />}
+          {activeTab === 'local' && <LocalMusicView />}
+          {activeTab === 'import' && <ImportPlaylistView />}
+          {activeTab === 'performance' && <PerformanceView />}
+          {activeTab === 'guess' && <GuessSongView />}
+          {activeTab === 'account' && <AccountView />}
+          {activeTab === 'artist' && <ArtistDetailView />}
+          {activeTab === 'album' && <AlbumDetailView />}
         </main>
       </div>
 
-      {/* Floating Right Liquid Glass Panel (Lyrics / Chords / Versions / Queue / Tanya) */}
+      {/* Floating Right Translucent Liquid Glass Drawer (Lirik / Antrean / Chord / Versi) */}
       <RightDrawer />
 
       {/* Floating Bottom Center Liquid Glass Player Capsule */}
       <PlayerBar />
 
-      {/* Stage Overlays (Mode Panggung 3D, Layar Santai, Ambient, Night, Modals) */}
+      {/* Stage Overlays (Mode Panggung 3D, Layar Santai, Ambient, Night, Playlist Picker) */}
       <StageOverlays />
+
+      {/* Context Menu, Sleep Timer & Lyric Card Generator Modals */}
+      <GlobalModals />
 
       {/* Quick Create Playlist Modal from Left Rail '+' */}
       {quickPlModal && (
@@ -158,23 +218,25 @@ function Shell() {
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!quickPlName.trim()) return;
-                await window.auva.createPlaylist(quickPlName.trim());
+                const pl = await window.auva.createPlaylist(quickPlName.trim());
                 setQuickPlName('');
                 setQuickPlModal(false);
                 await refreshLibrary();
+                setSelectedPlaylistId(pl.id);
                 setActiveTab('library');
-                showToast(isId ? 'Playlist baru dibuat.' : 'Playlist created.');
+                showToast(isId ? `Playlist "${pl.title}" dibuat.` : `Created "${pl.title}".`);
               }}
             >
               <input
                 type="text"
                 className="text-input"
+                style={{ flex: 1 }}
                 autoFocus
+                placeholder={isId ? 'Nama playlist' : 'Playlist name'}
                 value={quickPlName}
                 onChange={(e) => setQuickPlName(e.target.value)}
-                placeholder={isId ? 'Nama playlist' : 'Playlist name'}
               />
-              <button type="submit" className="btn-primary" disabled={!quickPlName.trim()}>
+              <button type="submit" className="btn-primary" style={{ minHeight: 40 }}>
                 {isId ? 'Buat' : 'Create'}
               </button>
             </form>

@@ -111,9 +111,9 @@ export const SOUND_STYLE_PRESETS: SoundStyleDefinition[] = [
   },
   {
     id: 'keliling',
-    nameId: 'Keliling (8D)',
+    nameId: '8D',
     nameEn: '8D Surround',
-    descId: 'Suara berputar 360 derajat, cocok pakai headphone',
+    descId: 'Suara berputar, pakai headphone',
     descEn: 'Rotating 8D spatial audio best with headphones',
     bands: [2.0, 1.5, 0.5, 0, 0, 0.5, 1.5, 2.0, 2.0, 1.5],
     preampDb: -1.5,

@@ -13,52 +13,52 @@ import {
 } from './Icons';
 
 interface SidebarProps {
-  onOpenPlaylist: (playlistId: string) => void;
   onQuickCreatePlaylist?: () => void;
 }
 
 export function Sidebar({ onQuickCreatePlaylist }: SidebarProps) {
-  const { activeTab, setActiveTab, settings } = useApp();
+  const { activeTab, setActiveTab, setSelectedPlaylistId, settings } = useApp();
   const isId = settings.language === 'id';
 
-  const navItems: Array<{ id: NavTab; label: string; icon: React.ReactNode }> = [
-    { id: 'home', label: isId ? 'Beranda' : 'Home', icon: <IconHome size={20} /> },
-    { id: 'search', label: isId ? 'Cari' : 'Search', icon: <IconSearch size={20} /> },
-    { id: 'library', label: isId ? 'Pustaka' : 'Library', icon: <IconNote size={20} /> },
-    { id: 'social', label: isId ? 'Dengar Bersama' : 'Listen Together', icon: <IconUsers size={20} /> },
-    { id: 'dj', label: 'Studio', icon: <IconDj size={20} /> },
-    { id: 'you', label: isId ? 'Kamu' : 'You', icon: <IconUser size={20} /> },
-    {
-      id: 'settings',
-      label: isId ? 'Pengaturan' : 'Settings',
-      icon: <IconSettings size={20} />,
-    },
-  ];
-
-  // Settings or EQ/Routines/Rilis highlight Settings or appropriate icon
   const isItemActive = (id: NavTab) => {
     if (id === activeTab) return true;
-    if (id === 'settings' && (activeTab === 'eq' || activeTab === 'routines')) return true;
-    if (id === 'dj' && activeTab === 'studio') return true;
-    if (id === 'home' && activeTab === 'rilis') return true;
+    if (id === 'settings' && (activeTab === 'eq' || activeTab === 'performance')) return true;
+    if (id === 'you' && ['stats', 'streak', 'recap', 'guess', 'account'].includes(activeTab)) return true;
+    if (id === 'library' && ['downloads', 'local', 'history', 'import', 'album', 'artist'].includes(activeTab)) return true;
     return false;
   };
 
+  const navItems: Array<{ id: NavTab; label: string; renderIcon: (active: boolean) => React.ReactNode }> = [
+    { id: 'home', label: isId ? 'Beranda' : 'Home', renderIcon: (a) => <IconHome size={20} filled={a} /> },
+    { id: 'search', label: isId ? 'Cari' : 'Search', renderIcon: () => <IconSearch size={20} /> },
+    { id: 'library', label: isId ? 'Pustaka' : 'Library', renderIcon: (a) => <IconNote size={20} filled={a} /> },
+    { id: 'social', label: isId ? 'Dengar Bersama' : 'Listen Together', renderIcon: () => <IconUsers size={20} /> },
+    { id: 'studio', label: 'Studio', renderIcon: () => <IconDj size={20} /> },
+    { id: 'you', label: isId ? 'Kamu' : 'You', renderIcon: (a) => <IconUser size={20} filled={a} /> },
+    { id: 'settings', label: isId ? 'Pengaturan' : 'Settings', renderIcon: (a) => <IconSettings size={20} filled={a} /> },
+  ];
+
   return (
-    <aside className="glass-nav-rail" aria-label="Main navigation">
-      {navItems.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          className={`rail-btn${isItemActive(item.id) ? ' active' : ''}`}
-          onClick={() => setActiveTab(item.id)}
-          aria-current={isItemActive(item.id) ? 'page' : undefined}
-          title={item.label}
-        >
-          {item.icon}
-          <span className="rail-label">{item.label}</span>
-        </button>
-      ))}
+    <aside className="glass-nav-rail liquid-glass" aria-label="Main navigation">
+      {navItems.map((item) => {
+        const active = isItemActive(item.id);
+        return (
+          <button
+            key={item.id}
+            type="button"
+            className={`rail-btn${active ? ' active' : ''}`}
+            onClick={() => {
+              if (item.id === 'library') setSelectedPlaylistId(null);
+              setActiveTab(item.id);
+            }}
+            aria-current={active ? 'page' : undefined}
+            title={item.label}
+          >
+            <span className="rail-icon">{item.renderIcon(active)}</span>
+            <span className="rail-label">{item.label}</span>
+          </button>
+        );
+      })}
 
       <div className="rail-divider" />
 
@@ -71,7 +71,7 @@ export function Sidebar({ onQuickCreatePlaylist }: SidebarProps) {
         }}
         title={isId ? 'Playlist baru' : 'New playlist'}
       >
-        <IconPlus size={20} />
+        <span className="rail-icon"><IconPlus size={20} /></span>
         <span className="rail-label">{isId ? 'Playlist baru' : 'New playlist'}</span>
       </button>
     </aside>

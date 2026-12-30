@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { IconFlame, IconSearch } from './Icons';
+import { BrandMark, FlameGraphic, IconSearch } from './Icons';
 
 export function Titlebar() {
   const {
     activeTab,
     setActiveTab,
+    selectedPlaylistId,
+    setSelectedPlaylistId,
+    goBack,
     settings,
     stats,
     ytAccount,
@@ -23,38 +26,45 @@ export function Titlebar() {
   const avatarPhoto = ytAccount.photoUrl || settings.profileAvatar || null;
   const streakCount = stats?.currentStreakDays ?? 0;
 
+  // Match ref: "< Beranda" pill in topbar ONLY on drill-in detail pages (Playlist / Album / Artist detail),
+  // never cluttering top-level pages (Beranda, Cari, Pustaka, Dengar Bersama, Kamu, Pengaturan, Suara)
+  const isDetailPage =
+    (activeTab === 'library' && Boolean(selectedPlaylistId)) ||
+    activeTab === 'artist' ||
+    activeTab === 'album';
+
+  const backLabel = activeTab === 'library' && selectedPlaylistId
+    ? isId ? 'Pustaka' : 'Library'
+    : isId ? 'Beranda' : 'Home';
+
   return (
     <header className="floating-topbar">
-      {/* Left: Pure White Brand Mark + AuvaDesk */}
       <div className="topbar-left">
         <button
           type="button"
           className="topbar-brand-btn"
-          onClick={() => setActiveTab('home')}
+          onClick={() => {
+            setSelectedPlaylistId(null);
+            setActiveTab('home');
+          }}
           title="AuvaDesk"
         >
-          <svg width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-            <path d="M6 21a10 10 0 1 1 20 0" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" />
-            <rect x="10.2" y="15" width="2.6" height="9" rx="1.3" fill="currentColor" />
-            <rect x="14.7" y="11" width="2.6" height="13" rx="1.3" fill="currentColor" />
-            <rect x="19.2" y="14" width="2.6" height="10" rx="1.3" fill="currentColor" />
-          </svg>
-          <span className="topbar-brand-text">AuvaDesk</span>
+          <BrandMark size={28} />
+          {!isDetailPage && <span className="topbar-brand-text">AuvaDesk</span>}
         </button>
 
-        {activeTab !== 'home' && activeTab !== 'dj' && (
-          <button type="button" className="glass-back-pill" onClick={() => setActiveTab('home')}>
-            &lsaquo; {isId ? 'Beranda' : 'Home'}
+        {isDetailPage && (
+          <button type="button" className="glass-back-pill liquid-glass" onClick={goBack}>
+            &lsaquo; {backLabel}
           </button>
         )}
       </div>
 
-      {/* Right: Floating Glass Search Pill + Streak Flame Pill + Avatar + Minimal Window Buttons */}
       <div className="topbar-right">
         {activeTab !== 'search' && (
           <button
             type="button"
-            className="topbar-search-pill"
+            className="topbar-search-pill liquid-glass"
             onClick={() => setActiveTab('search')}
             aria-label={isId ? 'Cari lagu, artis, atau lirik' : 'Search songs, artists, or lyrics'}
           >
@@ -68,11 +78,11 @@ export function Titlebar() {
 
         <button
           type="button"
-          className="topbar-streak-pill"
-          onClick={() => setActiveTab('you')}
+          className="topbar-streak-pill liquid-glass"
+          onClick={() => setActiveTab('streak')}
           title={isId ? `Streak ${streakCount} hari` : `${streakCount} day streak`}
         >
-          <IconFlame size={15} />
+          <FlameGraphic size={18} lit={streakCount > 0} />
           <span>{streakCount}</span>
         </button>
 
@@ -80,7 +90,7 @@ export function Titlebar() {
           type="button"
           className="topbar-avatar-btn"
           onClick={() => setActiveTab('you')}
-          title={ytAccount.name || settings.profileName || 'Profil AuvaDesk'}
+          title={ytAccount.name || settings.profileName || 'Akun AuvaDesk'}
         >
           {avatarPhoto ? <img src={avatarPhoto} alt="" /> : avatarInitial}
         </button>
@@ -91,7 +101,7 @@ export function Titlebar() {
             className="win-btn"
             onClick={() => window.auva?.windowControl('minimize')}
             aria-label="Minimize window"
-            title="Minimize"
+            title={isId ? 'Kecilkan' : 'Minimize'}
           >
             <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
               <path d="M2 6h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
@@ -102,7 +112,7 @@ export function Titlebar() {
             className="win-btn"
             onClick={() => window.auva?.windowControl('maximize')}
             aria-label={maximized ? 'Restore window' : 'Maximize window'}
-            title={maximized ? 'Restore' : 'Maximize'}
+            title={maximized ? (isId ? 'Pulihkan' : 'Restore') : (isId ? 'Ukuran jendela' : 'Maximize')}
           >
             <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
               <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
@@ -113,7 +123,7 @@ export function Titlebar() {
             className="win-btn close"
             onClick={() => window.auva?.windowControl('close')}
             aria-label="Close window"
-            title="Close"
+            title={isId ? 'Tutup' : 'Close'}
           >
             <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
               <path d="m2.5 2.5 7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

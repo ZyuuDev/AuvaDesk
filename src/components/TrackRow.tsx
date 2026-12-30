@@ -3,62 +3,60 @@ import type { Song } from '@shared/types';
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
 import {
-  IconBan,
-  IconCheck,
-  IconDownload,
   IconHeart,
+  IconMore,
   IconNote,
   IconPause,
   IconPlay,
-  IconPlayNext,
-  IconPlus,
-  IconQueue,
-  IconRadio,
 } from './Icons';
 
 interface TrackRowProps {
   song: Song;
   queueContext?: Song[];
+  index?: number;
+  midText?: string | null;
   trailingExtra?: React.ReactNode;
 }
 
-export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
+export function TrackRow({ song, queueContext, index, midText, trailingExtra }: TrackRowProps) {
   const {
-    settings,
     currentSong,
     isPlaying,
     playSong,
     togglePlay,
     likedSet,
-    blockedSet,
-    downloadedSet,
-    downloadSong,
     toggleLike,
-    toggleBlockSong,
-    addToQueue,
-    playNextInQueue,
-    startRadioFor,
-    setPlaylistPickerSong,
+    openSongMenu,
+    openArtist,
     copy,
   } = useApp();
 
   const isCurrent = currentSong?.id === song.id;
   const isLiked = likedSet.has(song.id);
-  const isBlocked = blockedSet.has(song.id);
-  const isDownloaded = downloadedSet.has(song.id);
-  const isId = settings.language === 'id';
+  const showIndex = typeof index === 'number';
+  const showMid = midText !== undefined;
 
   const handlePlay = () => {
-    if (isCurrent) {
-      togglePlay();
-    } else {
-      // When queueContext is omitted (Search, Quick Picks, Charts), playSong uses Smart Radio!
-      playSong(song, queueContext);
-    }
+    if (isCurrent) togglePlay();
+    else playSong(song, queueContext);
   };
 
   return (
-    <div className={`track-row${isCurrent ? ' playing' : ''}`}>
+    <div
+      className={`track-row${showIndex ? ' has-index' : ''}${isCurrent ? ' playing' : ''}`}
+      style={
+        !showIndex && showMid
+          ? { gridTemplateColumns: 'auto 1fr minmax(100px, 0.75fr) auto auto' }
+          : undefined
+      }
+      onContextMenu={(e) => openSongMenu(song, e)}
+    >
+      {showIndex && (
+        <span className="track-index">
+          {isCurrent && isPlaying ? <IconPlay size={12} /> : index + 1}
+        </span>
+      )}
+
       <div className="track-thumb-wrap">
         {song.thumbnailUrl ? (
           <img className="track-thumb" src={song.thumbnailUrl} alt="" loading="lazy" />
@@ -94,16 +92,31 @@ export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
       >
         <div className="track-title">{song.title}</div>
         <div className="track-artist">
-          {song.artistNames}
-          {song.albumTitle ? ` · ${song.albumTitle}` : ''}
+          <span
+            onClick={(e) => {
+              e.stopPropagation();
+              openArtist({ name: song.artistNames.split(/[,&]/)[0].trim(), thumbnailUrl: song.thumbnailUrl });
+            }}
+            style={{ cursor: 'pointer' }}
+          >
+            {song.artistNames}
+          </span>
         </div>
       </div>
 
-      <div className="track-actions">
+      {(showIndex || showMid) && (
+        <div className="track-mid-col">{midText ?? song.albumTitle ?? ''}</div>
+      )}
+
+      <div className={`track-hover-actions${isLiked ? ' has-liked' : ''}`}>
+        {trailingExtra}
         <button
           type="button"
           className={`icon-btn${isLiked ? ' active' : ''}`}
-          onClick={() => toggleLike(song)}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleLike(song);
+          }}
           title={isLiked ? copy.player.unlike : copy.player.like}
           aria-label={isLiked ? copy.player.unlike : copy.player.like}
         >
@@ -112,66 +125,15 @@ export function TrackRow({ song, queueContext, trailingExtra }: TrackRowProps) {
         <button
           type="button"
           className="icon-btn"
-          onClick={() => playNextInQueue(song)}
-          title={isId ? 'Putar berikutnya' : 'Play next'}
-          aria-label={isId ? 'Putar berikutnya' : 'Play next'}
+          onClick={(e) => openSongMenu(song, e)}
+          title="Lainnya"
+          aria-label="More options"
         >
-          <IconPlayNext size={15} />
+          <IconMore size={16} />
         </button>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => addToQueue(song)}
-          title={copy.player.addQueue}
-          aria-label={copy.player.addQueue}
-        >
-          <IconQueue size={15} />
-        </button>
-        {song.source === 'ytmusic' && (
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => startRadioFor(song)}
-            title={copy.player.startRadio}
-            aria-label={copy.player.startRadio}
-          >
-            <IconRadio size={15} />
-          </button>
-        )}
-        {song.source === 'ytmusic' && (
-          <button
-            type="button"
-            className={`icon-btn${isDownloaded ? ' active' : ''}`}
-            onClick={() => !isDownloaded && downloadSong(song)}
-            title={isDownloaded ? 'Tersimpan offline' : 'Unduh offline'}
-            aria-label={isDownloaded ? 'Saved offline' : 'Download offline'}
-          >
-            {isDownloaded ? <IconCheck size={15} /> : <IconDownload size={15} />}
-          </button>
-        )}
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={() => setPlaylistPickerSong(song)}
-          title={copy.player.addToPlaylist}
-          aria-label={copy.player.addToPlaylist}
-        >
-          <IconPlus size={15} />
-        </button>
-        {song.source === 'ytmusic' && (
-          <button
-            type="button"
-            className={`icon-btn${isBlocked ? ' active' : ''}`}
-            onClick={() => toggleBlockSong(song)}
-            title={isId ? 'Blokir dari radio otomatis' : 'Block from smart radio'}
-            aria-label={isId ? 'Blokir lagu' : 'Block song'}
-          >
-            <IconBan size={14} />
-          </button>
-        )}
-        {trailingExtra}
-        {song.durationSec != null && <span className="track-dur">{formatTime(song.durationSec)}</span>}
       </div>
+
+      <span className="track-dur">{song.durationSec != null ? formatTime(song.durationSec) : ''}</span>
     </div>
   );
 }

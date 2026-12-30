@@ -25,8 +25,28 @@ export type MiniPlayerMaterial = 'frosted' | 'solid';
 export type RomanizeMode = 'off' | 'under' | 'instead';
 export type TranslationProvider = 'free' | 'openai' | 'gemini' | 'anthropic' | 'xai' | 'deepl' | 'openrouter';
 export type TranslationDisplayMode = 'under' | 'replace';
-export type NavTab = 'home' | 'search' | 'library' | 'you' | 'eq' | 'dj' | 'studio' | 'social' | 'rilis' | 'routines' | 'settings';
-export type RightPanelMode = 'closed' | 'lyrics' | 'queue' | 'versions' | 'chords' | 'tanya';
+export type NavTab =
+  | 'home'
+  | 'search'
+  | 'library'
+  | 'social'
+  | 'studio'
+  | 'you'
+  | 'settings'
+  | 'eq'
+  | 'stats'
+  | 'streak'
+  | 'recap'
+  | 'history'
+  | 'downloads'
+  | 'local'
+  | 'import'
+  | 'performance'
+  | 'guess'
+  | 'account'
+  | 'artist'
+  | 'album';
+export type RightPanelMode = 'closed' | 'lyrics' | 'queue' | 'versions' | 'chords';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type VibeBucket = 'sad' | 'calm' | 'religious' | 'mid' | 'energetic' | 'dj_remix' | 'heavy';
 export type MoodMixPreset = 'sad' | 'calm' | 'focus' | 'energetic' | 'night' | 'nostalgia';
@@ -333,6 +353,7 @@ export interface EqConfig {
   preampDb: number;
   bands: number[]; // 10 bands: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k
   playbackRate: number; // 0.5 - 2.0
+  pitchSemitones?: number; // -6 to +6
   preservesPitch: boolean;
   roomWet: number; // 0 - 0.65
   bassWarmthDb: number; // -6 to +10
@@ -354,6 +375,9 @@ export interface AppSettings {
   glassBlurPx?: number;
   glassRefraction?: boolean;
   glassWaterRipple?: boolean;
+  glassWaterMode?: 'off' | 'soft' | 'strong';
+  movingCover?: boolean;
+  startupPage?: 'home' | 'search' | 'library' | 'social';
   boldText?: boolean;
   performanceTier?: PerformanceTier;
   autoBatterySaver?: boolean;

@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { FileImportPreview, Song } from '@shared/types';
+import type { Song } from '@shared/types';
 import { useApp } from '../context/AppContext';
 import {
   IconDownload,
   IconFolder,
   IconHeart,
+  IconHistory,
+  IconImport,
+  IconMore,
   IconNote,
   IconPin,
   IconPlay,
@@ -12,6 +15,7 @@ import {
   IconQueue,
   IconSearch,
   IconShuffle,
+  IconSort,
   IconTrash,
 } from '../components/Icons';
 import { TrackRow } from '../components/TrackRow';
@@ -21,73 +25,90 @@ interface LibraryViewProps {
   onSelectPlaylist: (id: string | null) => void;
 }
 
-type LibFilterTab = 'all' | 'liked' | 'playlists' | 'downloads' | 'local' | 'import';
+type LibFilter = 'all' | 'playlist' | 'album' | 'artist';
+type SortKey = 'original' | 'title' | 'artist' | 'album' | 'short' | 'long';
 
 export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryViewProps) {
   const {
     settings,
-    copy,
     likedSongs,
     playlists,
-    localSongs,
-    downloads,
+    allSongs,
     refreshLibrary,
-    refreshDownloads,
     playSong,
     addToQueue,
     playNextInQueue,
     toggleShuffle,
-    deleteDownload,
     downloadSong,
     showToast,
     setActiveTab,
-    currentSong,
+    openArtist,
+    openAlbum,
   } = useApp();
 
   const isId = settings.language === 'id';
-  const [tab, setTab] = useState<LibFilterTab>(selectedPlaylistId ? 'playlists' : 'all');
+  const [filter, setFilter] = useState<LibFilter>('all');
+  const [openLikedDetail, setOpenLikedDetail] = useState(false);
   const [libSearch, setLibSearch] = useState('');
   const [playlistSongs, setPlaylistSongs] = useState<Song[]>([]);
+  const [sortBy, setSortBy] = useState<SortKey>('original');
+  const [showSortMenu, setShowSortMenu] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
   const [newPlName, setNewPlName] = useState('');
-  const [showCreateRow, setShowCreateRow] = useState(false);
-
-  // Bulk select
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  // Import states (link + CSV/M3U8/TXT)
-  const [importUrl, setImportUrl] = useState('');
-  const [importing, setImporting] = useState(false);
-  const [importMsg, setImportMsg] = useState<string | null>(null);
-  const [filePreview, setFilePreview] = useState<FileImportPreview | null>(null);
-  const [mapTitleCol, setMapTitleCol] = useState(0);
-  const [mapArtistCol, setMapArtistCol] = useState(-1);
-  const [mapLinkCol, setMapLinkCol] = useState(-1);
-  const [filePlName, setFilePlName] = useState('');
-
   useEffect(() => {
     if (selectedPlaylistId) {
+      setOpenLikedDetail(false);
       window.auva.getPlaylistSongs(selectedPlaylistId).then(setPlaylistSongs);
     }
   }, [selectedPlaylistId, playlists]);
 
   const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId) ?? null;
-  const doneDownloads = downloads.filter((d) => d.state === 'done');
 
-  const filterList = (list: Song[]) => {
-    const q = libSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((s) => `${s.title} ${s.artistNames} ${s.albumTitle || ''}`.toLowerCase().includes(q));
+  const albums = useMemo(() => {
+    const map = new Map<string, { title: string; artist: string; thumbnailUrl: string | null; songs: Song[] }>();
+    for (const s of [...likedSongs, ...allSongs]) {
+      if (!s.albumTitle) continue;
+      const key = `${s.albumTitle}::${s.artistNames.split(',')[0].trim()}`;
+      const existing = map.get(key);
+      if (existing) {
+        if (!existing.songs.some((x) => x.id === s.id)) existing.songs.push(s);
+      } else {
+        map.set(key, { title: s.albumTitle, artist: s.artistNames, thumbnailUrl: s.thumbnailUrl, songs: [s] });
+      }
+    }
+    return Array.from(map.values());
+  }, [likedSongs, allSongs]);
+
+  const artists = useMemo(() => {
+    const map = new Map<string, { name: string; thumbnailUrl: string | null; count: number }>();
+    for (const s of [...likedSongs, ...allSongs]) {
+      const name = s.artistNames.split(/[,&]/)[0].trim();
+      if (!name) continue;
+      const cur = map.get(name);
+      if (cur) cur.count += 1;
+      else map.set(name, { name, thumbnailUrl: s.thumbnailUrl, count: 1 });
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [likedSongs, allSongs]);
+
+  const sortSongs = (list: Song[]) => {
+    const copy = [...list];
+    if (sortBy === 'title') copy.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sortBy === 'artist') copy.sort((a, b) => a.artistNames.localeCompare(b.artistNames));
+    else if (sortBy === 'album') copy.sort((a, b) => (a.albumTitle || '').localeCompare(b.albumTitle || ''));
+    else if (sortBy === 'short') copy.sort((a, b) => (a.durationSec || 0) - (b.durationSec || 0));
+    else if (sortBy === 'long') copy.sort((a, b) => (b.durationSec || 0) - (a.durationSec || 0));
+    return copy;
   };
 
-  const filteredLiked = useMemo(() => filterList(likedSongs), [likedSongs, libSearch]);
-  const filteredLocal = useMemo(() => filterList(localSongs), [localSongs, libSearch]);
-  const filteredPlSongs = useMemo(() => filterList(playlistSongs), [playlistSongs, libSearch]);
-  const filteredPlaylists = useMemo(() => {
+  const filterSongs = (list: Song[]) => {
     const q = libSearch.trim().toLowerCase();
-    if (!q) return playlists;
-    return playlists.filter((p) => p.title.toLowerCase().includes(q));
-  }, [playlists, libSearch]);
+    const res = q ? list.filter((s) => `${s.title} ${s.artistNames} ${s.albumTitle || ''}`.toLowerCase().includes(q)) : list;
+    return sortSongs(res);
+  };
 
   const toggleSelectId = (id: string) => {
     setSelectedIds((prev) => {
@@ -101,11 +122,9 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
   const runBulkAction = async (list: Song[], action: 'next' | 'queue' | 'copy') => {
     const picked = list.filter((s) => selectedIds.has(s.id));
     if (picked.length === 0) return;
-    if (action === 'next') {
-      [...picked].reverse().forEach((s) => playNextInQueue(s));
-    } else if (action === 'queue') {
-      picked.forEach((s) => addToQueue(s));
-    } else {
+    if (action === 'next') [...picked].reverse().forEach((s) => playNextInQueue(s));
+    else if (action === 'queue') picked.forEach((s) => addToQueue(s));
+    else {
       const fmt = settings.downloadCopyFormat || 'm4a';
       const res = await window.auva.saveAudioCopies(picked, fmt);
       if (res.ok) showToast(isId ? `Menyimpan ${res.saved} salinan .${fmt}` : `Saved ${res.saved} copies.`);
@@ -115,97 +134,25 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
     setSelectMode(false);
   };
 
-  const handleImportLink = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!importUrl.trim()) return;
-    setImporting(true);
-    setImportMsg(null);
-    try {
-      const res = await window.auva.importFromLink(importUrl.trim());
-      if (res.ok) {
-        setImportMsg(`${res.sourceLabel}: ${res.importedCount} ${copy.library.songsUnit}`);
-        setImportUrl('');
-        await refreshLibrary();
-        if (res.playlist) onSelectPlaylist(res.playlist.id);
-      } else {
-        setImportMsg(res.error || 'Impor gagal.');
-      }
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  const handlePickImportFile = async () => {
-    const prev = await window.auva.pickAndPreviewPlaylistFile();
-    if (!prev.ok) {
-      if (prev.error && prev.error !== 'Dibatalkan.') showToast(prev.error);
-      return;
-    }
-    setFilePreview(prev);
-    setMapTitleCol(prev.detectedMapping.titleCol);
-    setMapArtistCol(prev.detectedMapping.artistCol);
-    setMapLinkCol(prev.detectedMapping.linkCol);
-    setFilePlName(prev.fileName.replace(/\.[^.]+$/, ''));
-  };
-
-  const handleRunMappedImport = async () => {
-    if (!filePreview) return;
-    setImporting(true);
-    try {
-      const rows = filePreview.rows.map((r) => ({
-        title: (r[mapTitleCol] || '').trim(),
-        artist: mapArtistCol >= 0 ? (r[mapArtistCol] || '').trim() : undefined,
-        link: mapLinkCol >= 0 ? (r[mapLinkCol] || '').trim() : undefined,
-      }));
-      const res = await window.auva.importMappedPlaylistRows({
-        playlistName: filePlName.trim() || 'Playlist Impor',
-        rows,
-      });
-      if (res.ok && res.playlist) {
-        showToast(isId ? `Impor selesai: ${res.matched} lagu ditemukan.` : `Imported ${res.matched} songs.`);
-        setFilePreview(null);
-        await refreshLibrary();
-        onSelectPlaylist(res.playlist.id);
-      } else if (res.error) {
-        showToast(res.error);
-      }
-    } finally {
-      setImporting(false);
-    }
-  };
-
-  // FULL-BLEED PLAYLIST / LIKED SONGS DETAIL VIEW (matches ref_ui_full_01.png!)
-  if (activePlaylist || tab === 'liked') {
-    const isLikedDetail = !activePlaylist && tab === 'liked';
+  // FULL-BLEED PLAYLIST / LIKED SONGS DETAIL VIEW (exact ref_ui_full_01.png!)
+  if (activePlaylist || openLikedDetail) {
+    const isLikedDetail = !activePlaylist && openLikedDetail;
     const title = isLikedDetail ? (isId ? 'Lagu yang disukai' : 'Liked songs') : activePlaylist!.title;
-    const songsList = isLikedDetail ? filteredLiked : filteredPlSongs;
+    const songsList = filterSongs(isLikedDetail ? likedSongs : playlistSongs);
 
     return (
-      <div className="stage-inner" style={{ paddingTop: 6 }}>
+      <div className="page-stack">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <button
-            type="button"
-            className="glass-back-pill"
-            style={{ alignSelf: 'flex-start' }}
-            onClick={() => {
-              onSelectPlaylist(null);
-              setTab('all');
-              setSelectMode(false);
-            }}
-          >
-            &lsaquo; {isId ? 'Pustaka' : 'Library'}
-          </button>
-
-          <span style={{ color: 'var(--accent-coral)', fontWeight: 700, fontSize: 13.5, marginTop: 6 }}>
+          <span style={{ color: 'var(--accent-coral)', fontWeight: 700, fontSize: 13.5 }}>
             {isLikedDetail ? (isId ? 'Koleksi' : 'Collection') : 'Playlist'}
           </span>
-          <h1 className="home-greeting-massive" style={{ fontSize: 'clamp(44px, 5.2vw, 66px)' }}>{title}</h1>
+          <h1 className="display-title" style={{ fontSize: 'clamp(46px, 5.4vw, 68px)' }}>{title}</h1>
           <div style={{ color: 'var(--ink-muted)', fontSize: 14 }}>
             {songsList.length} {isId ? 'lagu' : 'songs'}
           </div>
 
-          <div className="home-hero-actions" style={{ marginTop: 10, justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div className="home-hero-actions" style={{ justifyContent: 'space-between', marginTop: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', position: 'relative' }}>
               <button
                 type="button"
                 className="btn-primary"
@@ -216,99 +163,153 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
+                className="btn-circle-glass"
                 onClick={() => {
                   toggleShuffle();
                   if (songsList[0]) playSong(songsList[0], songsList);
                 }}
-                title="Shuffle"
+                title="Acak"
               >
-                <IconShuffle size={18} />
+                <IconShuffle size={17} />
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
+                className="btn-circle-glass"
                 onClick={() => songsList.slice(0, 20).forEach((s) => addToQueue(s))}
-                title={isId ? 'Tambahkan ke antrean' : 'Queue all'}
+                title="Tambah ke antrean"
               >
-                <IconQueue size={18} />
+                <IconQueue size={17} />
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
+                className="btn-circle-glass"
                 onClick={() => songsList[0] && downloadSong(songsList[0])}
-                title={isId ? 'Unduh' : 'Download'}
+                title="Unduh"
               >
-                <IconDownload size={18} />
-              </button>
-              <button
-                type="button"
-                className={`btn-secondary${selectMode ? ' active' : ''}`}
-                style={{ minHeight: 40 }}
-                onClick={() => {
-                  setSelectMode((m) => !m);
-                  setSelectedIds(new Set());
-                }}
-              >
-                {selectMode ? (isId ? 'Selesai' : 'Done') : isId ? 'Pilih banyak' : 'Select'}
+                <IconDownload size={17} />
               </button>
               {activePlaylist && (
-                <>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ minHeight: 40 }}
-                    onClick={async () => {
-                      const r = await window.auva.exportPlaylistToFile(activePlaylist.id, 'csv');
-                      if (r.ok) showToast(`CSV: ${r.path}`);
-                    }}
-                  >
-                    CSV
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ minHeight: 40 }}
-                    onClick={async () => {
-                      const r = await window.auva.exportPlaylistToFile(activePlaylist.id, 'm3u8');
-                      if (r.ok) showToast(`M3U8: ${r.path}`);
-                    }}
-                  >
-                    M3U8
-                  </button>
-                  <label className="btn-secondary" style={{ minHeight: 40, cursor: 'pointer' }}>
-                    {isId ? 'Sampul' : 'Cover'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      style={{ display: 'none' }}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = async () => {
-                          if (typeof reader.result === 'string') {
-                            await window.auva.setPlaylistCover(activePlaylist.id, reader.result);
-                            await refreshLibrary();
-                            showToast(isId ? 'Sampul diperbarui.' : 'Cover updated.');
-                          }
-                        };
-                        reader.readAsDataURL(file);
+                <button
+                  type="button"
+                  className={`btn-circle-glass${activePlaylist.pinned ? ' active' : ''}`}
+                  onClick={async () => {
+                    await window.auva.togglePinPlaylist(activePlaylist.id);
+                    await refreshLibrary();
+                  }}
+                  title="Sematkan"
+                >
+                  <IconPin size={17} filled={activePlaylist.pinned} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-circle-glass"
+                onClick={() => setShowSortMenu((v) => !v)}
+                title="Urutkan & lainnya"
+              >
+                <IconSort size={17} />
+              </button>
+
+              {showSortMenu && (
+                <div className="drawer-menu-popover" style={{ top: 52, left: 220, right: 'auto' }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', padding: '2px 8px' }}>Urutkan</div>
+                  {(
+                    [
+                      ['original', 'Urutan asli'],
+                      ['title', 'Judul'],
+                      ['artist', 'Artis'],
+                      ['album', 'Album'],
+                      ['short', 'Paling pendek'],
+                      ['long', 'Paling panjang'],
+                    ] as Array<[SortKey, string]>
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className="context-menu-item"
+                      style={sortBy === k ? { background: 'rgba(255,255,255,0.14)' } : undefined}
+                      onClick={() => {
+                        setSortBy(k);
+                        setShowSortMenu(false);
                       }}
-                    />
-                  </label>
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                  <div className="context-menu-sep" />
                   <button
                     type="button"
-                    className="circle-glass-btn"
-                    onClick={async () => {
-                      await window.auva.togglePinPlaylist(activePlaylist.id);
-                      await refreshLibrary();
+                    className="context-menu-item"
+                    onClick={() => {
+                      setSelectMode((m) => !m);
+                      setSelectedIds(new Set());
+                      setShowSortMenu(false);
                     }}
-                    title="Pin"
                   >
-                    <IconPin size={17} filled={activePlaylist.pinned} />
+                    {selectMode ? 'Selesai pilih' : 'Pilih banyak lagu'}
                   </button>
-                </>
+                  {activePlaylist && (
+                    <>
+                      <button
+                        type="button"
+                        className="context-menu-item"
+                        onClick={async () => {
+                          setShowSortMenu(false);
+                          const r = await window.auva.exportPlaylistToFile(activePlaylist.id, 'csv');
+                          if (r.ok) showToast(`CSV tersimpan: ${r.path}`);
+                        }}
+                      >
+                        Ekspor CSV
+                      </button>
+                      <button
+                        type="button"
+                        className="context-menu-item"
+                        onClick={async () => {
+                          setShowSortMenu(false);
+                          const r = await window.auva.exportPlaylistToFile(activePlaylist.id, 'm3u8');
+                          if (r.ok) showToast(`M3U8 tersimpan: ${r.path}`);
+                        }}
+                      >
+                        Ekspor M3U8
+                      </button>
+                      <label className="context-menu-item" style={{ cursor: 'pointer' }}>
+                        Ganti sampul playlist
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = async () => {
+                              if (typeof reader.result === 'string') {
+                                await window.auva.setPlaylistCover(activePlaylist.id, reader.result);
+                                await refreshLibrary();
+                                showToast('Sampul playlist diperbarui.');
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            setShowSortMenu(false);
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="context-menu-item"
+                        style={{ color: 'var(--danger)' }}
+                        onClick={async () => {
+                          await window.auva.deletePlaylist(activePlaylist.id);
+                          onSelectPlaylist(null);
+                          await refreshLibrary();
+                          setShowSortMenu(false);
+                        }}
+                      >
+                        <IconTrash size={14} /> Hapus playlist
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
             </div>
 
@@ -319,7 +320,7 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
                 className="search-input"
                 value={libSearch}
                 onChange={(e) => setLibSearch(e.target.value)}
-                placeholder={isId ? 'Cari di daftar ini' : 'Search in this list'}
+                placeholder={isId ? 'Cari di daftar ini' : 'Search this list'}
               />
             </div>
           </div>
@@ -327,19 +328,19 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
 
         {selectMode && (
           <div className="banner-warn">
-            <span>{selectedIds.size} {isId ? 'lagu dipilih' : 'selected'}</span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" className="btn-secondary" style={{ minHeight: 32 }} onClick={() => setSelectedIds(new Set(songsList.map((s) => s.id)))}>
-                {isId ? 'Pilih semua' : 'Select all'}
+            <span>{selectedIds.size} dipilih</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn-secondary" onClick={() => setSelectedIds(new Set(songsList.map((s) => s.id)))}>
+                Pilih semua
               </button>
-              <button type="button" className="btn-secondary" style={{ minHeight: 32 }} disabled={selectedIds.size === 0} onClick={() => runBulkAction(songsList, 'next')}>
-                {isId ? 'Putar berikut' : 'Play next'}
+              <button type="button" className="btn-secondary" onClick={() => runBulkAction(songsList, 'next')}>
+                Putar setelah ini
               </button>
-              <button type="button" className="btn-secondary" style={{ minHeight: 32 }} disabled={selectedIds.size === 0} onClick={() => runBulkAction(songsList, 'queue')}>
-                {isId ? 'Ke antrean' : 'Queue'}
+              <button type="button" className="btn-secondary" onClick={() => runBulkAction(songsList, 'queue')}>
+                Putar nanti
               </button>
-              <button type="button" className="btn-primary" style={{ minHeight: 32 }} disabled={selectedIds.size === 0} onClick={() => runBulkAction(songsList, 'copy')}>
-                {isId ? 'Salinan audio' : 'Save copies'}
+              <button type="button" className="btn-primary" style={{ minHeight: 34 }} onClick={() => runBulkAction(songsList, 'copy')}>
+                Simpan salinan
               </button>
             </div>
           </div>
@@ -347,28 +348,49 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
 
         {songsList.length === 0 ? (
           <div className="state-box">
-            <p className="state-body">{isId ? 'Belum ada lagu di daftar ini.' : 'No songs in this list yet.'}</p>
+            <h3 className="state-title">{isId ? 'Belum ada lagu' : 'No songs yet'}</h3>
+            <p className="state-body">{isId ? 'Cari lagu dan tambahkan ke daftar ini.' : 'Search songs and add them here.'}</p>
+            <button type="button" className="btn-primary" onClick={() => setActiveTab('search')}>
+              <IconSearch size={15} /> {isId ? 'Cari lagu' : 'Search songs'}
+            </button>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <div className="track-list">
             {songsList.map((s, idx) => (
-              <div key={`${s.id}_${idx}`} style={{ display: 'grid', gridTemplateColumns: '34px 1fr', alignItems: 'center', gap: 8 }}>
-                {selectMode ? (
-                  <input type="checkbox" checked={selectedIds.has(s.id)} onChange={() => toggleSelectId(s.id)} />
-                ) : (
-                  <span
-                    style={{
-                      textAlign: 'center',
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 13,
-                      fontWeight: 700,
-                      color: currentSong?.id === s.id ? 'var(--accent-coral)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    {idx + 1}
-                  </span>
+              <div key={`${s.id}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {selectMode && (
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(s.id)}
+                    onChange={() => toggleSelectId(s.id)}
+                    style={{ width: 17, height: 17, accentColor: '#ffffff' }}
+                  />
                 )}
-                <TrackRow song={s} queueContext={songsList} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <TrackRow
+                    song={s}
+                    index={idx}
+                    queueContext={songsList}
+                    midText={s.albumTitle || ''}
+                    trailingExtra={
+                      activePlaylist ? (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            await window.auva.removeSongFromPlaylist(activePlaylist.id, s.id);
+                            setPlaylistSongs(await window.auva.getPlaylistSongs(activePlaylist.id));
+                            await refreshLibrary();
+                          }}
+                          title="Hapus dari playlist"
+                        >
+                          <IconTrash size={14} />
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -377,14 +399,25 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
     );
   }
 
+  // MAIN PUSTAKA OVERVIEW (exact ref_09_pustaka_real.png!)
+  const q = libSearch.trim().toLowerCase();
+  const filteredPlaylists = q ? playlists.filter((p) => p.title.toLowerCase().includes(q)) : playlists;
+  const filteredAlbums = q ? albums.filter((a) => `${a.title} ${a.artist}`.toLowerCase().includes(q)) : albums;
+  const filteredArtists = q ? artists.filter((a) => a.name.toLowerCase().includes(q)) : artists;
+  const hasSavedItems =
+    (filter === 'all' && (filteredPlaylists.length > 0 || filteredAlbums.length > 0)) ||
+    (filter === 'playlist' && filteredPlaylists.length > 0) ||
+    (filter === 'album' && filteredAlbums.length > 0) ||
+    (filter === 'artist' && filteredArtists.length > 0);
+
   return (
-    <div className="stage-inner">
-      {/* HEADER MATCHING ref_09_pustaka_real.png! */}
-      <div className="page-header" style={{ alignItems: 'center' }}>
+    <div className="page-stack">
+      {/* Header matching ref_09_pustaka_real.png */}
+      <div className="page-header-row">
         <h1 className="display-title">{isId ? 'Pustaka' : 'Library'}</h1>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div className="search-bar-wrap" style={{ minWidth: 210 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+          <div className="search-bar-wrap liquid-glass" style={{ width: 220 }}>
             <IconSearch size={15} />
             <input
               type="text"
@@ -395,358 +428,168 @@ export function LibraryView({ selectedPlaylistId, onSelectPlaylist }: LibraryVie
             />
           </div>
 
-          <button
-            type="button"
-            className={`circle-glass-btn${selectMode ? ' active' : ''}`}
-            onClick={() => {
-              setSelectMode((m) => !m);
-              setTab('liked');
-            }}
-            title={isId ? 'Pilih banyak' : 'Select multiple'}
-          >
-            <IconQueue size={17} />
+          <button type="button" className="btn-circle-glass" onClick={() => setActiveTab('history')} title={isId ? 'Riwayat' : 'History'}>
+            <IconHistory size={18} />
           </button>
-          <button
-            type="button"
-            className={`circle-glass-btn${tab === 'downloads' ? ' active' : ''}`}
-            onClick={() => setTab(tab === 'downloads' ? 'all' : 'downloads')}
-            title={isId ? 'Unduhan offline' : 'Offline downloads'}
-          >
-            <IconDownload size={17} />
+          <button type="button" className="btn-circle-glass" onClick={() => setActiveTab('downloads')} title={isId ? 'Unduhan' : 'Downloads'}>
+            <IconDownload size={18} />
           </button>
-          <button
-            type="button"
-            className={`circle-glass-btn${tab === 'local' ? ' active' : ''}`}
-            onClick={() => setTab(tab === 'local' ? 'all' : 'local')}
-            title={isId ? 'Folder lokal' : 'Local folders'}
-          >
-            <IconFolder size={17} />
+          <button type="button" className="btn-circle-glass" onClick={() => setActiveTab('local')} title={isId ? 'Lagu di perangkat' : 'Local music'}>
+            <IconFolder size={18} />
           </button>
-          <button
-            type="button"
-            className={`circle-glass-btn${tab === 'import' ? ' active' : ''}`}
-            onClick={() => setTab(tab === 'import' ? 'all' : 'import')}
-            title={isId ? 'Impor & Cadangan' : 'Import & Backup'}
-          >
-            <IconNote size={17} />
+          <button type="button" className="btn-circle-glass" onClick={() => setActiveTab('import')} title={isId ? 'Impor playlist' : 'Import playlist'}>
+            <IconImport size={18} />
           </button>
-          <button
-            type="button"
-            className="circle-glass-btn"
-            onClick={() => setShowCreateRow((v) => !v)}
-            title={isId ? 'Playlist baru' : 'New playlist'}
-          >
+          <button type="button" className="btn-circle-glass" onClick={() => setShowCreateModal(true)} title={isId ? 'Playlist baru' : 'New playlist'}>
             <IconPlus size={19} />
           </button>
 
-          <div className="tab-bar" role="tablist">
+          {/* EXACT 4-ITEM SEGMENTED PILL: Semua | Playlist | Album | Artis */}
+          <div className="tab-bar liquid-glass" role="tablist">
             {(
               [
                 ['all', isId ? 'Semua' : 'All'],
-                ['playlists', 'Playlist'],
-                ['downloads', isId ? 'Unduhan' : 'Downloads'],
-                ['import', isId ? 'Impor' : 'Import'],
-              ] as Array<[LibFilterTab, string]>
-            ).map(([t, lbl]) => (
-              <button key={t} type="button" role="tab" aria-selected={tab === t} className={`tab-btn${tab === t ? ' active' : ''}`} onClick={() => setTab(t)}>
-                {lbl}
+                ['playlist', 'Playlist'],
+                ['album', 'Album'],
+                ['artist', isId ? 'Artis' : 'Artists'],
+              ] as Array<[LibFilter, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={filter === id}
+                className={`tab-btn${filter === id ? ' active' : ''}`}
+                onClick={() => setFilter(id)}
+              >
+                {label}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {showCreateRow && (
-        <form
-          className="panel-card form-row"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!newPlName.trim()) return;
-            await window.auva.createPlaylist(newPlName.trim());
-            setNewPlName('');
-            setShowCreateRow(false);
-            await refreshLibrary();
-            showToast(isId ? 'Playlist baru dibuat.' : 'Playlist created.');
-          }}
-        >
-          <input
-            type="text"
-            className="text-input"
-            autoFocus
-            value={newPlName}
-            onChange={(e) => setNewPlName(e.target.value)}
-            placeholder={isId ? 'Nama playlist baru...' : 'New playlist name...'}
-          />
-          <button type="submit" className="btn-primary" style={{ minHeight: 38 }} disabled={!newPlName.trim()}>
-            {isId ? 'Buat Playlist' : 'Create'}
-          </button>
-        </form>
-      )}
-
-      {/* MAIN PUSTAKA HERO GRID (matches ref_09_pustaka_real.png: Tall Left 'Lagu yang disukai' card + Right Playlists Grid) */}
-      {(tab === 'all' || tab === 'playlists') && (
-        <div className="pustaka-hero-grid">
-          <button type="button" className="liked-hero-card" onClick={() => setTab('liked')}>
-            {likedSongs[0]?.thumbnailUrl && (
-              <img
-                src={likedSongs[0].thumbnailUrl}
-                alt=""
-                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.25 }}
-              />
-            )}
-            <div style={{ position: 'relative', zIndex: 2 }}>
-              <IconHeart size={28} filled />
-              <div style={{ fontFamily: 'var(--font-display)', fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: '-0.03em', marginTop: 12 }}>
-                {isId ? 'Lagu yang' : 'Liked'}
-                <br />
-                {isId ? 'disukai' : 'songs'}
-              </div>
-              <div style={{ fontSize: 14, color: 'var(--ink-muted)', marginTop: 10 }}>
-                {likedSongs.length} {isId ? 'lagu' : 'songs'}
-              </div>
+      {/* HERO SPLIT: Left Giant "Lagu yang disukai" Card (NO extra heart icon!) + Right Grid/Empty */}
+      <div className="pustaka-hero-grid">
+        <button type="button" className="liked-hero-card" onClick={() => setOpenLikedDetail(true)}>
+          {likedSongs[0]?.thumbnailUrl && (
+            <img
+              src={likedSongs[0].thumbnailUrl}
+              alt=""
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.34, filter: 'blur(8px)' }}
+            />
+          )}
+          <div style={{ position: 'relative', zIndex: 2 }}>
+            <div style={{ fontFamily: 'var(--font-display)', fontSize: 40, fontWeight: 800, lineHeight: 1.02, letterSpacing: '-0.03em' }}>
+              {isId ? 'Lagu yang' : 'Liked'}
+              <br />
+              {isId ? 'disukai' : 'songs'}
             </div>
-          </button>
-
-          <div>
-            {filteredPlaylists.length === 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12 }}>
-                <h2 className="section-title" style={{ fontSize: 22 }}>
-                  {isId ? 'Simpan album dan playlist' : 'Save albums and playlists'}
-                </h2>
-                <p style={{ margin: 0, color: 'var(--ink-muted)', fontSize: 14 }}>
-                  {isId ? 'Album dan playlist yang disimpan tampil di sini.' : 'Saved albums and playlists appear here.'}
-                </p>
-                <div className="form-row" style={{ marginTop: 10 }}>
-                  <button type="button" className="btn-primary" onClick={() => setActiveTab('search')}>
-                    <IconSearch size={15} /> {isId ? 'Cari album' : 'Search albums'}
-                  </button>
-                  <button type="button" className="btn-secondary" onClick={() => setShowCreateRow(true)}>
-                    <IconPlus size={15} /> {isId ? 'Playlist baru' : 'New playlist'}
-                  </button>
-                  {likedSongs.length > 0 && (
-                    <button type="button" className="btn-secondary" onClick={() => { setSelectMode(true); setTab('liked'); }}>
-                      {isId ? 'Pilih banyak' : 'Select multiple'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="playlist-grid">
-                {filteredPlaylists.map((pl) => (
-                  <div key={pl.id} className="playlist-card">
-                    <button
-                      type="button"
-                      style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 10 }}
-                      onClick={() => onSelectPlaylist(pl.id)}
-                    >
-                      {pl.thumbnailUrl ? (
-                        <img className="media-card-art" src={pl.thumbnailUrl} alt="" />
-                      ) : (
-                        <div className="media-card-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <IconNote size={30} />
-                        </div>
-                      )}
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: 15 }}>{pl.title}</div>
-                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{pl.songCount} {isId ? 'lagu' : 'songs'}</div>
-                      </div>
-                    </button>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 'auto' }}>
-                      <button
-                        type="button"
-                        className={`icon-btn${pl.pinned ? ' active' : ''}`}
-                        onClick={async () => {
-                          await window.auva.togglePinPlaylist(pl.id);
-                          await refreshLibrary();
-                        }}
-                      >
-                        <IconPin size={15} filled={pl.pinned} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        onClick={async () => {
-                          await window.auva.deletePlaylist(pl.id);
-                          await refreshLibrary();
-                        }}
-                      >
-                        <IconTrash size={15} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* DOWNLOADS TAB */}
-      {tab === 'downloads' && (
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <h2 className="section-title">{isId ? `Lagu Tersimpan Offline (${doneDownloads.length})` : `Offline Downloads (${doneDownloads.length})`}</h2>
-            <div className="form-row">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={async () => {
-                  const res = await window.auva.pickDownloadFolder();
-                  if (res.ok) showToast(isId ? `Folder unduhan: ${res.folder}` : `Downloads folder: ${res.folder}`);
-                }}
-              >
-                {isId ? 'Ganti Folder' : 'Change Folder'}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={async () => {
-                  const r = await window.auva.clearRarelyPlayedDownloads();
-                  await refreshDownloads();
-                  showToast(isId ? `Dibersihkan: ${r.removed} file.` : `Cleared ${r.removed} old files.`);
-                }}
-              >
-                {isId ? 'Bersihkan >30 hari' : 'Clear >30d'}
-              </button>
+            <div style={{ fontSize: 14, color: 'var(--ink-muted)', marginTop: 8 }}>
+              {likedSongs.length} {isId ? 'lagu' : 'songs'}
             </div>
           </div>
-          {doneDownloads.length === 0 ? (
-            <p className="state-body">{isId ? 'Belum ada lagu diunduh offline.' : 'No offline tracks yet.'}</p>
+        </button>
+
+        <div>
+          {!hasSavedItems ? (
+            <div style={{ paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
+              <h2 className="section-title" style={{ fontSize: 22 }}>{isId ? 'Simpan album dan playlist' : 'Save albums and playlists'}</h2>
+              <p className="page-subtitle">{isId ? 'Album dan playlist yang disimpan tampil di sini.' : 'Saved albums and playlists appear here.'}</p>
+              <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+                <button type="button" className="btn-primary" style={{ minHeight: 42 }} onClick={() => setActiveTab('search')}>
+                  <IconSearch size={15} /> {isId ? 'Cari album' : 'Search albums'}
+                </button>
+                <button type="button" className="btn-secondary" style={{ minHeight: 42 }} onClick={() => setShowCreateModal(true)}>
+                  <IconPlus size={15} /> {isId ? 'Playlist baru' : 'New playlist'}
+                </button>
+              </div>
+            </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {doneDownloads.map((item) =>
-                item.song ? (
-                  <TrackRow
-                    key={item.songId}
-                    song={item.song}
-                    queueContext={doneDownloads.map((d) => d.song!).filter(Boolean)}
-                    trailingExtra={
-                      <button type="button" className="icon-btn" onClick={() => deleteDownload(item.songId)} aria-label="Delete">
-                        <IconTrash size={14} />
-                      </button>
-                    }
-                  />
-                ) : null
-              )}
+            <div className="playlist-grid">
+              {(filter === 'all' || filter === 'playlist') &&
+                filteredPlaylists.map((pl) => (
+                  <button key={pl.id} type="button" className="media-card" onClick={() => onSelectPlaylist(pl.id)}>
+                    {pl.thumbnailUrl ? (
+                      <img className="media-card-art" src={pl.thumbnailUrl} alt="" />
+                    ) : (
+                      <div className="media-card-art" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)' }}>
+                        <IconNote size={36} />
+                      </div>
+                    )}
+                    <div className="media-card-title">{pl.title}</div>
+                    <div className="media-card-sub">Playlist · {pl.songCount} {isId ? 'lagu' : 'songs'}</div>
+                  </button>
+                ))}
+
+              {(filter === 'all' || filter === 'album') &&
+                filteredAlbums.slice(0, 12).map((al, i) => (
+                  <button
+                    key={`${al.title}-${i}`}
+                    type="button"
+                    className="media-card"
+                    onClick={() => openAlbum({ title: al.title, artist: al.artist, thumbnailUrl: al.thumbnailUrl, songs: al.songs })}
+                  >
+                    {al.thumbnailUrl ? <img className="media-card-art" src={al.thumbnailUrl} alt="" /> : <div className="media-card-art" />}
+                    <div className="media-card-title">{al.title}</div>
+                    <div className="media-card-sub">{al.artist}</div>
+                  </button>
+                ))}
+
+              {filter === 'artist' &&
+                filteredArtists.slice(0, 16).map((ar) => (
+                  <button
+                    key={ar.name}
+                    type="button"
+                    className="artist-circle-card"
+                    onClick={() => openArtist({ name: ar.name, thumbnailUrl: ar.thumbnailUrl })}
+                  >
+                    {ar.thumbnailUrl ? (
+                      <img className="artist-circle-img" src={ar.thumbnailUrl} alt="" />
+                    ) : (
+                      <div className="artist-circle-img" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 40, fontWeight: 800 }}>
+                        {ar.name[0]?.toUpperCase()}
+                      </div>
+                    )}
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{ar.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{ar.count} lagu</div>
+                  </button>
+                ))}
             </div>
           )}
-        </section>
-      )}
+        </div>
+      </div>
 
-      {/* LOCAL FOLDERS TAB */}
-      {tab === 'local' && (
-        <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <h2 className="section-title">{isId ? `Musik Lokal (${filteredLocal.length})` : `Local Music (${filteredLocal.length})`}</h2>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={async () => {
-                const res = await window.auva.pickLocalFolder();
-                if (!res.canceled) {
-                  await refreshLibrary();
-                  showToast(isId ? `Ditemukan ${res.addedCount} lagu lokal.` : `Added ${res.addedCount} local tracks.`);
-                }
+      {showCreateModal && (
+        <div className="modal-backdrop" onClick={() => setShowCreateModal(false)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Playlist baru">
+            <h3 className="section-title">{isId ? 'Playlist baru' : 'New playlist'}</h3>
+            <form
+              className="form-row"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newPlName.trim()) return;
+                const pl = await window.auva.createPlaylist(newPlName.trim());
+                setNewPlName('');
+                setShowCreateModal(false);
+                await refreshLibrary();
+                onSelectPlaylist(pl.id);
               }}
             >
-              <IconFolder size={16} /> {isId ? 'Tambah Folder' : 'Add Folder'}
-            </button>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {filteredLocal.map((s) => (
-              <TrackRow key={s.id} song={s} queueContext={filteredLocal} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* IMPORT & BACKUP TAB (Link + CSV/M3U8/TXT Column Mapper + Backup Undo) */}
-      {tab === 'import' && (
-        <div className="eq-layout">
-          <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <h2 className="section-title">{isId ? 'Impor dari Tautan (YouTube / Spotify / Apple)' : 'Import from Link'}</h2>
-            <form className="form-row" onSubmit={handleImportLink}>
               <input
-                type="url"
+                type="text"
                 className="text-input"
-                value={importUrl}
-                onChange={(e) => setImportUrl(e.target.value)}
-                placeholder="https://music.youtube.com/playlist?list=... atau open.spotify.com/..."
+                style={{ flex: 1 }}
+                autoFocus
+                placeholder={isId ? 'Nama playlist' : 'Playlist name'}
+                value={newPlName}
+                onChange={(e) => setNewPlName(e.target.value)}
               />
-              <button type="submit" className="btn-primary" disabled={!importUrl.trim() || importing}>
-                {importing ? (isId ? 'Mengimpor...' : 'Importing...') : isId ? 'Impor' : 'Import'}
+              <button type="submit" className="btn-primary" style={{ minHeight: 40 }}>
+                {isId ? 'Buat' : 'Create'}
               </button>
             </form>
-            {importMsg && <div className="banner-warn">{importMsg}</div>}
-
-            <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="setting-label">{isId ? 'Impor File Playlist (.CSV, .M3U8, .TXT)' : 'Import File (.CSV, .M3U8, .TXT)'}</div>
-              <button type="button" className="btn-secondary" style={{ alignSelf: 'flex-start' }} onClick={handlePickImportFile}>
-                {isId ? 'Pilih File CSV / M3U / TXT...' : 'Pick CSV / M3U / TXT File...'}
-              </button>
-
-              {filePreview && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 16, background: 'rgba(255,255,255,0.06)' }}>
-                  <input className="text-input" value={filePlName} onChange={(e) => setFilePlName(e.target.value)} placeholder="Nama Playlist" />
-                  <div className="form-row">
-                    <select className="select-input" value={mapTitleCol} onChange={(e) => setMapTitleCol(parseInt(e.target.value, 10))}>
-                      {filePreview.headers.map((h, i) => <option key={i} value={i}>Judul: {h}</option>)}
-                    </select>
-                    <select className="select-input" value={mapArtistCol} onChange={(e) => setMapArtistCol(parseInt(e.target.value, 10))}>
-                      <option value={-1}>Artis: (Tidak ada)</option>
-                      {filePreview.headers.map((h, i) => <option key={i} value={i}>Artis: {h}</option>)}
-                    </select>
-                  </div>
-                  <button type="button" className="btn-primary" disabled={importing} onClick={handleRunMappedImport}>
-                    {isId ? `Impor ${filePreview.rows.length} baris` : `Import ${filePreview.rows.length} rows`}
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <h2 className="section-title">{copy.library.backupTitle}</h2>
-            <p className="setting-desc">{copy.library.backupSub}</p>
-            <div className="form-row">
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={async () => {
-                  const res = await window.auva.exportBackup();
-                  if (res.ok) showToast(isId ? `Cadangan: ${res.path}` : `Backup: ${res.path}`);
-                }}
-              >
-                {copy.library.exportBackup}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={async () => {
-                  const res = await window.auva.restoreBackup();
-                  if (res.ok) {
-                    await refreshLibrary();
-                    showToast(isId ? `Pulih: ${res.restoredSongs} lagu.` : `Restored ${res.restoredSongs} songs.`);
-                  }
-                }}
-              >
-                {copy.library.restoreBackup}
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={async () => {
-                  const res = await window.auva.undoLastRestore();
-                  if (res.ok) {
-                    await refreshLibrary();
-                    showToast(isId ? 'Pemulihan dibatalkan.' : 'Restore undone.');
-                  } else if (res.error) showToast(res.error);
-                }}
-              >
-                {isId ? 'Batalkan Pemulihan' : 'Undo Restore'}
-              </button>
-            </div>
-          </section>
+          </div>
         </div>
       )}
     </div>

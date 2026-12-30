@@ -82,6 +82,31 @@ declare global {
 
 export type StageOverlay = 'none' | 'expanded' | 'stage' | 'ambient' | 'night' | 'screensaver' | 'recap';
 
+export interface DetailArtistTarget {
+  name: string;
+  id?: string | null;
+  thumbnailUrl?: string | null;
+}
+
+export interface DetailAlbumTarget {
+  title: string;
+  artist: string;
+  id?: string | null;
+  thumbnailUrl?: string | null;
+  songs?: Song[];
+}
+
+export interface SongContextMenuState {
+  song: Song;
+  x: number;
+  y: number;
+}
+
+export interface LyricCardModalState {
+  song: Song;
+  lines?: string[];
+}
+
 interface AppContextValue {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -89,6 +114,24 @@ interface AppContextValue {
 
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
+  prevTab: NavTab;
+  goBack: () => void;
+  selectedPlaylistId: string | null;
+  setSelectedPlaylistId: (id: string | null) => void;
+  openPlaylist: (id: string) => void;
+  activeArtist: DetailArtistTarget | null;
+  openArtist: (target: DetailArtistTarget) => void;
+  activeAlbum: DetailAlbumTarget | null;
+  openAlbum: (target: DetailAlbumTarget) => void;
+  songContextMenu: SongContextMenuState | null;
+  openSongMenu: (song: Song, e: React.MouseEvent) => void;
+  closeSongMenu: () => void;
+  sleepModalOpen: boolean;
+  setSleepModalOpen: (open: boolean) => void;
+  lyricCardModal: LyricCardModalState | null;
+  setLyricCardModal: (m: LyricCardModalState | null) => void;
+  studioInitialTab: 'single' | 'dual' | 'video';
+  openStudioTab: (tab: 'single' | 'dual' | 'video') => void;
   rightPanel: RightPanelMode;
   setRightPanel: (mode: RightPanelMode) => void;
   overlay: StageOverlay;
@@ -287,10 +330,69 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_CLIENT_SETTINGS);
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [activeTab, setActiveTabRaw] = useState<NavTab>('home');
+  const [prevTab, setPrevTab] = useState<NavTab>('home');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+  const [activeArtist, setActiveArtist] = useState<DetailArtistTarget | null>(null);
+  const [activeAlbum, setActiveAlbum] = useState<DetailAlbumTarget | null>(null);
+  const [songContextMenu, setSongContextMenu] = useState<SongContextMenuState | null>(null);
+  const [sleepModalOpen, setSleepModalOpen] = useState(false);
+  const [lyricCardModal, setLyricCardModal] = useState<LyricCardModalState | null>(null);
+  const [studioInitialTab, setStudioInitialTab] = useState<'single' | 'dual' | 'video'>('single');
   const [rightPanel, setRightPanel] = useState<RightPanelMode>('closed');
   const [overlay, setOverlay] = useState<StageOverlay>('none');
   const [settingsSection, setSettingsSection] = useState<string>('look');
+
+  const setActiveTab = useCallback((next: NavTab) => {
+    setActiveTabRaw((cur) => {
+      if (cur !== next) setPrevTab(cur);
+      return next;
+    });
+  }, []);
+
+  const goBack = useCallback(() => {
+    setActiveTabRaw((cur) => {
+      if (cur === 'library' && selectedPlaylistId) {
+        setSelectedPlaylistId(null);
+        return 'library';
+      }
+      if (['stats', 'streak', 'recap', 'guess', 'account'].includes(cur)) return 'you';
+      if (['downloads', 'local', 'history', 'import'].includes(cur)) return 'library';
+      if (cur === 'performance' || cur === 'eq') return prevTab === cur ? 'settings' : prevTab;
+      if (cur === 'artist' || cur === 'album') return prevTab === cur ? 'home' : prevTab;
+      return prevTab === cur ? 'home' : prevTab;
+    });
+  }, [prevTab, selectedPlaylistId]);
+
+  const openPlaylist = useCallback((id: string) => {
+    setSelectedPlaylistId(id);
+    setActiveTab('library');
+  }, [setActiveTab]);
+
+  const openArtist = useCallback((target: DetailArtistTarget) => {
+    setActiveArtist(target);
+    setActiveTab('artist');
+  }, [setActiveTab]);
+
+  const openAlbum = useCallback((target: DetailAlbumTarget) => {
+    setActiveAlbum(target);
+    setActiveTab('album');
+  }, [setActiveTab]);
+
+  const openSongMenu = useCallback((song: Song, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(window.innerWidth - 248, Math.max(12, e.clientX));
+    const y = Math.min(window.innerHeight - 360, Math.max(12, e.clientY));
+    setSongContextMenu({ song, x, y });
+  }, []);
+
+  const closeSongMenu = useCallback(() => setSongContextMenu(null), []);
+
+  const openStudioTab = useCallback((tab: 'single' | 'dual' | 'video') => {
+    setStudioInitialTab(tab);
+    setActiveTab('studio');
+  }, [setActiveTab]);
 
   const [homeFeed, setHomeFeed] = useState<HomeFeed | null>(null);
   const [homeLoading, setHomeLoading] = useState(true);
@@ -346,7 +448,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [syncingYt, setSyncingYt] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({
     status: 'idle',
-    currentVersion: '2.0.0',
+    currentVersion: '2.1.0',
     latestVersion: null,
     releaseNotes: null,
     progressPct: 0,
@@ -667,12 +769,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     root.dataset.theme = settings.themeMode;
     root.dataset.accent = settings.accentPreset;
     root.dataset.reducedMotion = settings.smoothMotion && settings.performanceTier !== 'saver' ? 'false' : 'true';
-    root.dataset.liquidGlass = settings.liquidGlass && settings.performanceTier !== 'saver' ? 'true' : 'false';
+    root.dataset.liquidGlass = settings.liquidGlass !== false && settings.performanceTier !== 'saver' ? 'true' : 'false';
+    root.dataset.refraction = settings.glassRefraction !== false && settings.performanceTier !== 'saver' ? 'true' : 'false';
+    root.dataset.water = settings.performanceTier === 'saver' ? 'off' : settings.glassWaterMode || (settings.glassWaterRipple === false ? 'off' : 'strong');
     root.dataset.boldText = settings.boldText ? 'true' : 'false';
     root.dataset.perf = settings.performanceTier || 'clear';
     root.lang = settings.language;
-    root.style.setProperty('--font-sans', `'${settings.fontFamily}', 'Plus Jakarta Sans', system-ui, sans-serif`);
-    root.style.setProperty('--glass-blur', `${settings.glassBlurPx ?? 18}px`);
+    root.style.setProperty('--font-sans', `'${settings.fontFamily}', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Plus Jakarta Sans', system-ui, sans-serif`);
+    root.style.setProperty('--glass-blur', `${settings.glassBlurPx ?? 26}px`);
     root.style.fontSize = `${Math.round(14 * settings.displayScale)}px`;
     if (settings.accentPreset === 'custom' && settings.customAccentHex && !settings.followCoverColor) {
       const hex = settings.customAccentHex;
@@ -686,6 +790,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     settings.customAccentHex,
     settings.followCoverColor,
     settings.liquidGlass,
+    settings.glassRefraction,
+    settings.glassWaterMode,
+    settings.glassWaterRipple,
     settings.glassBlurPx,
     settings.boldText,
     settings.performanceTier,
@@ -695,7 +802,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     settings.language,
   ]);
 
-  // Dynamic cover-reactive accent color (MaterialKolor-style)
+  // Dynamic cover-reactive ambient tint & accent color (matches ref a/je & a/tl cover-tinted glass)
   useEffect(() => {
     const root = document.documentElement;
     if (!settings.followCoverColor || !currentSong?.thumbnailUrl) {
@@ -703,6 +810,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       root.style.removeProperty('--accent-text');
       root.style.removeProperty('--accent-soft');
       root.style.removeProperty('--glow-rgb');
+      root.style.removeProperty('--cover-tint-rgb');
+      root.style.removeProperty('--light-tint-rgb');
       return;
     }
     let cancelled = false;
@@ -712,6 +821,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       root.style.setProperty('--accent-text', settings.themeMode === 'light' ? pal.accentLightText : pal.accentDarkText);
       root.style.setProperty('--accent-soft', `rgba(${pal.glowRgb}, ${settings.themeMode === 'light' ? '0.13' : '0.18'})`);
       root.style.setProperty('--glow-rgb', pal.glowRgb);
+      root.style.setProperty('--cover-tint-rgb', pal.tintRgb);
+      root.style.setProperty('--light-tint-rgb', pal.lightTintRgb);
     });
     return () => {
       cancelled = true;
@@ -1424,18 +1535,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           payload.title ? String(payload.title) : undefined
         );
       } else if (type === 'create_routine') {
-        setActiveTab('routines');
-        showToast(settingsRef.current.language === 'id' ? 'Buka Rutinitas untuk menyimpan jadwal ini.' : 'Opened Routines to schedule this.');
+        setSettingsSection('play');
+        setActiveTab('settings');
       } else if (/(poster|kartu lagu|video lagu|studio kreatif)/i.test(low)) {
+        setStudioInitialTab('video');
         setActiveTab('studio');
       } else if (/(chord|kord|kunci gitar)/i.test(low)) {
         setRightPanel('chords');
-      } else if (/(dengar bersama|titik temu|tebak lagu)/i.test(low)) {
+      } else if (/(tebak lagu)/i.test(low)) {
+        setActiveTab('guess');
+      } else if (/(dengar bersama)/i.test(low)) {
         setActiveTab('social');
-      } else if (/(kabar rilis|rilis baru)/i.test(low)) {
-        setActiveTab('rilis');
-      } else if (/(rutinitas|musik pagi|alarm)/i.test(low)) {
-        setActiveTab('routines');
+      } else if (/(rilis baru)/i.test(low)) {
+        setActiveTab('home');
+      } else if (/(jam tidur|timer tidur)/i.test(low)) {
+        setSleepModalOpen(true);
       } else if (/(island|pulau)/i.test(low)) {
         await toggleDesktopIsland();
       } else if (type === 'play_query' && payload?.query) {
@@ -1801,7 +1915,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
 
       if (e.key === 'Escape') {
-        if (playlistPickerSong) setPlaylistPickerSong(null);
+        if (songContextMenu) setSongContextMenu(null);
+        else if (sleepModalOpen) setSleepModalOpen(false);
+        else if (lyricCardModal) setLyricCardModal(null);
+        else if (playlistPickerSong) setPlaylistPickerSong(null);
         else if (overlay !== 'none') setOverlay('none');
         else if (rightPanel !== 'closed') setRightPanel('closed');
         return;
@@ -1810,7 +1927,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setActiveTab('search');
-        setRightPanel('tanya');
+        window.setTimeout(() => {
+          const el = document.querySelector<HTMLInputElement>('.search-giant-input');
+          el?.focus();
+        }, 40);
         return;
       }
 
@@ -2137,6 +2257,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         copy,
         activeTab,
         setActiveTab,
+        prevTab,
+        goBack,
+        selectedPlaylistId,
+        setSelectedPlaylistId,
+        openPlaylist,
+        activeArtist,
+        openArtist,
+        activeAlbum,
+        openAlbum,
+        songContextMenu,
+        openSongMenu,
+        closeSongMenu,
+        sleepModalOpen,
+        setSleepModalOpen,
+        lyricCardModal,
+        setLyricCardModal,
+        studioInitialTab,
+        openStudioTab,
         rightPanel,
         setRightPanel,
         overlay,

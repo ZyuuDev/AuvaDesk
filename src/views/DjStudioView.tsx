@@ -4,7 +4,7 @@ import { djEngine, trimAudioStreamToWavBase64, type AutoDjTransition, type DjFxI
 import { useApp } from '../context/AppContext';
 import { formatTime } from '../utils/format';
 import { IconDownload, IconNote, IconPause, IconPlay, IconPrev } from '../components/Icons';
-import { StudioView } from './StudioView';
+import { VideoLyricStudioPanel } from '../components/VideoLyricStudioPanel';
 
 type StudioModeTab = 'single' | 'dual' | 'video' | 'trimmer';
 
@@ -42,11 +42,12 @@ export function DjStudioView() {
     isPlaying,
     togglePlay,
     setActiveTab,
+    studioInitialTab,
     showToast,
   } = useApp();
   const isId = settings.language === 'id';
 
-  const [modeTab, setModeTab] = useState<StudioModeTab>('single');
+  const [modeTab, setModeTab] = useState<StudioModeTab>(studioInitialTab || 'single');
   const [showIntro, setShowIntro] = useState(true);
 
   const [deckSong, setDeckSong] = useState<Song | null>(currentSong);
@@ -376,7 +377,7 @@ export function DjStudioView() {
               [
                 ['single', isId ? 'Satu lagu' : 'Single track'],
                 ['dual', isId ? 'Dua lagu' : 'Dual deck'],
-                ['video', isId ? 'Video lirik & Poster' : 'Lyric video & Poster'],
+                ['video', isId ? 'Video lirik' : 'Lyric video'],
                 ['trimmer', isId ? 'Potong .WAV' : 'Trim .WAV'],
               ] as Array<[StudioModeTab, string]>
             ).map(([t, lbl]) => (
@@ -800,10 +801,10 @@ export function DjStudioView() {
         </div>
       )}
 
-      {/* TAB 3: VIDEO LIRIK & POSTER */}
+      {/* TAB 3: VIDEO LIRIK */}
       {modeTab === 'video' && (
         <div style={{ flex: 1, overflowY: 'auto', padding: '24px 36px' }}>
-          <StudioView />
+          <VideoLyricStudioPanel />
         </div>
       )}
 

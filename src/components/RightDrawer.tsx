@@ -17,8 +17,10 @@ import {
   IconArrowUp,
   IconClose,
   IconLock,
+  IconMore,
   IconRefresh,
-  IconTanya,
+  IconSearch,
+  IconTimer,
   IconTrash,
   IconWave,
 } from './Icons';
@@ -35,16 +37,7 @@ export function GuitarChordSvg({
   const diag = lookupDiagram(name);
   if (!diag) {
     return (
-      <div
-        style={{
-          padding: '8px 10px',
-          borderRadius: 8,
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
-          fontFamily: 'var(--font-mono)',
-          fontSize: 12,
-        }}
-      >
+      <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(255,255,255,0.08)', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
         {name}
       </div>
     );
@@ -52,29 +45,13 @@ export function GuitarChordSvg({
   const base = diag.baseFret ?? 1;
   const frets = leftHanded ? [...diag.frets].reverse() : diag.frets;
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        padding: compact ? '4px 6px' : '6px 8px',
-        borderRadius: 10,
-        background: 'var(--surface)',
-        border: '1px solid var(--border)',
-        width: compact ? 68 : 78,
-        flexShrink: 0,
-      }}
-    >
-      <div style={{ fontWeight: 700, fontSize: compact ? 11.5 : 12.5, color: 'var(--accent-text)', marginBottom: 3 }}>
-        {name}
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: compact ? '5px 7px' : '7px 9px', borderRadius: 12, background: 'rgba(255,255,255,0.08)', width: compact ? 68 : 78, flexShrink: 0 }}>
+      <div style={{ fontWeight: 700, fontSize: compact ? 11.5 : 12.5, color: 'var(--accent-text)', marginBottom: 3 }}>{name}</div>
       <svg width={compact ? 54 : 62} height={compact ? 60 : 68} viewBox="0 0 62 68" aria-label={`Guitar diagram ${name}`}>
         {base === 1 ? (
           <rect x="8" y="12" width="46" height="3" fill="var(--ink)" />
         ) : (
-          <text x="1" y="23" fontSize="9" fill="var(--ink-muted)" fontFamily="monospace">
-            {base}f
-          </text>
+          <text x="1" y="23" fontSize="9" fill="var(--ink-muted)" fontFamily="monospace">{base}f</text>
         )}
         {[0, 1, 2, 3, 4].map((r) => (
           <line key={r} x1="8" y1={14 + r * 12} x2="54" y2={14 + r * 12} stroke="var(--border-strong)" strokeWidth="1" />
@@ -84,19 +61,11 @@ export function GuitarChordSvg({
         ))}
         {frets.map((fret, s) => {
           const cx = 8 + s * 9.2;
-          if (fret === -1) {
-            return (
-              <text key={s} x={cx} y="9" textAnchor="middle" fontSize="9" fill="var(--ink-muted)">
-                x
-              </text>
-            );
-          }
-          if (fret === 0) {
-            return <circle key={s} cx={cx} cy="6" r="2.8" fill="none" stroke="var(--ink-muted)" strokeWidth="1.2" />;
-          }
+          if (fret === -1) return <text key={s} x={cx} y="9" textAnchor="middle" fontSize="9" fill="var(--ink-muted)">x</text>;
+          if (fret === 0) return <circle key={s} cx={cx} cy={6} r="2.8" fill="none" stroke="var(--ink-muted)" strokeWidth="1.2" />;
           const rel = fret - base + 1;
           if (rel < 1 || rel > 4) return null;
-          return <circle key={s} cx={cx} cy={8 + rel * 12} r="3.8" fill="var(--accent)" />;
+          return <circle key={s} cx={cx} cy={8 + rel * 12} r="3.8" fill="#ffffff" />;
         })}
       </svg>
     </div>
@@ -135,23 +104,10 @@ export function PianoChordSvg({
   const blackH = Math.round(height * 0.6);
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        padding: compact ? '5px 7px' : '8px 10px',
-        borderRadius: 10,
-        background: 'var(--surface)',
-        border: '1px solid var(--border)',
-        flexShrink: 0,
-      }}
-    >
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: compact ? '5px 7px' : '8px 10px', borderRadius: 12, background: 'rgba(255,255,255,0.08)', flexShrink: 0 }}>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
         <span style={{ fontWeight: 700, fontSize: compact ? 11.5 : 13, color: 'var(--accent-text)' }}>{name}</span>
-        <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>
-          {instrument === 'pianika' ? 'Pianika' : 'Piano'}
-        </span>
+        <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{instrument === 'pianika' ? 'Pianika' : 'Piano'}</span>
       </div>
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-label={`${instrument} chord ${name}`}>
         {WHITE_SEMITONES.map((semi, idx) => {
@@ -159,25 +115,9 @@ export function PianoChordSvg({
           const x = idx * keyW;
           return (
             <g key={semi}>
-              <rect
-                x={x + 0.5}
-                y={0.5}
-                width={keyW - 1}
-                height={height - 1}
-                rx={2}
-                fill={on ? 'var(--accent)' : '#f2f2f5'}
-                stroke="#22222a"
-                strokeWidth={0.8}
-              />
+              <rect x={x + 0.5} y={0.5} width={keyW - 1} height={height - 1} rx={2} fill={on ? '#74c0f5' : '#f2f2f5'} stroke="#22222a" strokeWidth={0.8} />
               {!compact && (
-                <text
-                  x={x + keyW / 2}
-                  y={height - 5}
-                  textAnchor="middle"
-                  fontSize={labelMode === 'solfege' ? 6.5 : 8}
-                  fontWeight={on ? 800 : 500}
-                  fill={on ? '#111114' : '#555562'}
-                >
+                <text x={x + keyW / 2} y={height - 5} textAnchor="middle" fontSize={labelMode === 'solfege' ? 6.5 : 8} fontWeight={on ? 800 : 500} fill={on ? '#0e1114' : '#555562'}>
                   {formatPianoKeyLabel(semi, labelMode)}
                 </text>
               )}
@@ -187,24 +127,14 @@ export function PianoChordSvg({
         {BLACK_KEYS.map((bk) => {
           const on = activeNotes.has(bk.semi);
           const x = bk.xIdx * keyW;
-          return (
-            <rect
-              key={bk.semi}
-              x={x}
-              y={0.5}
-              width={keyW * 0.62}
-              height={blackH}
-              rx={1.5}
-              fill={on ? 'var(--accent)' : '#18181f'}
-              stroke="#09090c"
-              strokeWidth={0.7}
-            />
-          );
+          return <rect key={bk.semi} x={x} y={0.5} width={keyW * 0.62} height={blackH} rx={1.5} fill={on ? '#74c0f5' : '#18181f'} stroke="#09090c" strokeWidth={0.7} />;
         })}
       </svg>
     </div>
   );
 }
+
+const LYRICS_SOURCES = ['BetterLyrics', 'lrc.red', 'BiniLyrics', 'LyricsPlus', 'Unison', 'LrcLib', 'Paxsenix', 'KuGou', 'File'];
 
 export function RightDrawer() {
   const {
@@ -212,14 +142,17 @@ export function RightDrawer() {
     setRightPanel,
     settings,
     updateSettings,
-    copy,
     currentSong,
-    currentSongMood,
-    streamInfo,
     chorusMarks,
     currentTime,
     seekTo,
     jumpToReff,
+    queue,
+    queueIndex,
+    playSong,
+    moveQueueItem,
+    removeFromQueue,
+    clearQueue,
     lyrics,
     lyricsLoading,
     romanizedLines,
@@ -232,1009 +165,700 @@ export function RightDrawer() {
     chordAnalysis,
     analyzingChords,
     runChordAnalysis,
-    queue,
-    queueIndex,
-    radioLoading,
-    playSong,
-    moveQueueItem,
-    removeFromQueue,
-    clearQueue,
-    lastTanya,
-    askAndRunTanya,
-    setActiveTab,
-    setSettingsSection,
+    setSleepModalOpen,
+    setLyricCardModal,
     showToast,
   } = useApp();
 
   const isId = settings.language === 'id';
-  const [tanyaInput, setTanyaInput] = useState('');
-  const [tanyaBusy, setTanyaBusy] = useState(false);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
-  const activeChordRef = useRef<HTMLButtonElement | null>(null);
-
-  // Lyrics search, multi-version picker & line selection (up to 8 lines)
-  const [lyricSearch, setLyricSearch] = useState('');
-  const [showLyricSearch, setShowLyricSearch] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showFindInLyrics, setShowFindInLyrics] = useState(false);
+  const [lyricFindQ, setLyricFindQ] = useState('');
+  const [selectQuoteMode, setSelectQuoteMode] = useState(false);
+  const [selectedLineIdxs, setSelectedLineIdxs] = useState<number[]>([]);
   const [showVariants, setShowVariants] = useState(false);
-  const [variantQuery, setVariantQuery] = useState('');
   const [variants, setVariants] = useState<LyricsRecord[]>([]);
   const [variantsLoading, setVariantsLoading] = useState(false);
-  const [selectLinesMode, setSelectLinesMode] = useState(false);
-  const [selectedLines, setSelectedLines] = useState<number[]>([]);
 
-  // Versi Lain ("Other Versions") state
-  const [otherVersions, setOtherVersions] = useState<Song[]>([]);
+  // Versions state
+  const [versions, setVersions] = useState<Song[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
-  const loadedVersionsForRef = useRef<string | null>(null);
 
-  // Chord Viewer state
-  const [chordText, setChordText] = useState('');
-  const [hasCustomSheet, setHasCustomSheet] = useState(false);
-  const [transpose, setTranspose] = useState(0);
-  const [capo, setCapo] = useState(0);
-  const [editingChords, setEditingChords] = useState(false);
-
-  const chordInstrument: ChordInstrument = settings.chordInstrument ?? 'guitar';
-  const chordLeftHanded = Boolean(settings.chordLeftHanded);
-  const chordSimplify: ChordSimplifyMode = settings.chordSimplifyMode ?? 'original';
-  const chordKeyLabels: ChordKeyLabelMode = settings.chordKeyLabels ?? 'numbers';
+  // Chord state
+  const [chordContent, setChordContent] = useState('');
+  const [transposeSteps, setTransposeSteps] = useState(0);
+  const [capoFret, setCapoFret] = useState(0);
+  const [editingChord, setEditingChord] = useState(false);
+  const [instrument, setInstrument] = useState<ChordInstrument>(settings.chordInstrument || 'guitar');
+  const [leftHanded, setLeftHanded] = useState(Boolean(settings.chordLeftHanded));
+  const [simplifyMode, setSimplifyMode] = useState<ChordSimplifyMode>(settings.chordSimplifyMode || 'original');
+  const [keyLabels, setKeyLabels] = useState<ChordKeyLabelMode>(settings.chordKeyLabels || 'numbers');
 
   useEffect(() => {
-    setSelectedLines([]);
-    setSelectLinesMode(false);
+    setMenuOpen(false);
+    setSelectQuoteMode(false);
+    setSelectedLineIdxs([]);
     setShowVariants(false);
-    setVariants([]);
-  }, [currentSong?.id]);
+  }, [currentSong?.id, rightPanel]);
 
-  // Load "Versi Lain" (Acoustic / Live / Cover / Remix) when opening Versi tab
   useEffect(() => {
-    if (rightPanel !== 'versions' || !currentSong) return;
-    if (loadedVersionsForRef.current === currentSong.id && otherVersions.length > 0) return;
-    loadedVersionsForRef.current = currentSong.id;
-    setVersionsLoading(true);
-    window.auva
-      .getSongVersions(currentSong)
-      .then(setOtherVersions)
-      .catch(() => setOtherVersions([]))
-      .finally(() => setVersionsLoading(false));
+    if (rightPanel === 'versions' && currentSong) {
+      setVersionsLoading(true);
+      window.auva.getSongVersions(currentSong).then((list) => {
+        setVersions(list);
+        setVersionsLoading(false);
+      }).catch(() => setVersionsLoading(false));
+    }
   }, [rightPanel, currentSong?.id]);
 
   useEffect(() => {
-    if (!currentSong || rightPanel !== 'chords') return;
-    let cancelled = false;
-    (async () => {
-      const saved = await window.auva.getChordSheet(currentSong.id);
-      if (cancelled) return;
+    if (rightPanel !== 'chords' || !currentSong) return;
+    window.auva.getChordSheet(currentSong.id).then((saved) => {
       if (saved) {
-        setChordText(saved.content);
-        setTranspose(saved.transpose || 0);
-        setCapo(saved.capo || 0);
-        setHasCustomSheet(true);
+        setChordContent(saved.content);
+        setTransposeSteps(saved.transpose ?? 0);
+        setCapoFret(saved.capo ?? 0);
+      } else if (chordAnalysis) {
+        setChordContent(buildAnalyzedChordSheet(currentSong.title, currentSong.artistNames, chordAnalysis, lyrics?.synced ?? []));
       } else {
-        setHasCustomSheet(false);
-        setTranspose(0);
-        setCapo(0);
-        if (!chordAnalysis && streamInfo?.url && !analyzingChords) {
-          const analyzed = await runChordAnalysis(false);
-          if (!cancelled && analyzed) {
-            setChordText(buildAnalyzedChordSheet(currentSong.title, currentSong.artistNames, analyzed, lyrics?.synced ?? []));
-          }
-        } else if (chordAnalysis) {
-          setChordText(buildAnalyzedChordSheet(currentSong.title, currentSong.artistNames, chordAnalysis, lyrics?.synced ?? []));
-        }
+        setChordContent('');
       }
-      setEditingChords(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [currentSong?.id, rightPanel, streamInfo?.url]);
+    });
+  }, [rightPanel, currentSong?.id, chordAnalysis]);
 
-  useEffect(() => {
-    if (currentSong && chordAnalysis && !hasCustomSheet) {
-      setChordText(buildAnalyzedChordSheet(currentSong.title, currentSong.artistNames, chordAnalysis, lyrics?.synced ?? []));
+  const shiftMs = lyrics?.timingShiftMs ?? 0;
+  const nowMs = currentTime * 1000 + shiftMs;
+  let activeIdx = -1;
+  if (lyrics?.synced && lyrics.synced.length > 0) {
+    for (let i = 0; i < lyrics.synced.length; i++) {
+      if (lyrics.synced[i].timeMs <= nowMs) activeIdx = i;
+      else break;
     }
-  }, [chordAnalysis, currentSong, hasCustomSheet, lyrics?.synced]);
-
-  const syncedLines = lyrics?.synced ?? [];
-  const shiftedMs = currentTime * 1000 + (lyrics?.timingShiftMs ?? 0);
-  let activeIndex = -1;
-  for (let i = 0; i < syncedLines.length; i++) {
-    if (shiftedMs >= syncedLines[i].timeMs) activeIndex = i;
-    else break;
   }
 
-  const nextLine = activeIndex >= 0 ? syncedLines[activeIndex + 1] : syncedLines[0];
-  const prevLineTime = activeIndex >= 0 ? syncedLines[activeIndex].timeMs : 0;
-  const gapToNextMs = nextLine ? nextLine.timeMs - shiftedMs : 0;
-  const totalGapMs = nextLine ? nextLine.timeMs - prevLineTime : 0;
-  const showInstrumentalDots =
-    settings.lyricsDotsInPauses &&
-    syncedLines.length > 0 &&
-    ((activeIndex === -1 && nextLine && nextLine.timeMs >= 4000 && shiftedMs > 500) ||
-      (activeIndex >= 0 && totalGapMs >= 6500 && gapToNextMs >= 2000 && shiftedMs - prevLineTime >= 3200));
-
-  const curMs = currentTime * 1000;
-  const chordShift = transpose - capo;
-  const segments = chordAnalysis?.segments ?? [];
-  let activeSegIdx = -1;
-  for (let i = 0; i < segments.length; i++) {
-    if (curMs >= segments[i].startMs && curMs <= segments[i].endMs + 400) {
-      activeSegIdx = i;
-      break;
-    }
-    if (curMs >= segments[i].startMs) activeSegIdx = i;
-  }
-
-  const formatChordName = (raw: string) => {
-    const t = transposeChord(raw, chordShift);
-    return simplifyChord(t, chordSimplify, chordAnalysis?.keyLabel);
-  };
-
-  const activeChordDisplay = activeSegIdx >= 0 ? formatChordName(segments[activeSegIdx].chord) : null;
-  const nextChordDisplay = activeSegIdx >= 0 && activeSegIdx + 1 < segments.length ? formatChordName(segments[activeSegIdx + 1].chord) : null;
-
   useEffect(() => {
-    if (rightPanel === 'lyrics' && settings.lyricsFollowSung && activeLineRef.current && !showLyricSearch) {
+    if (rightPanel === 'lyrics' && settings.lyricsFollowSung && activeLineRef.current) {
       activeLineRef.current.scrollIntoView({ behavior: settings.smoothMotion ? 'smooth' : 'auto', block: 'center' });
     }
-  }, [activeIndex, rightPanel, settings.lyricsFollowSung, settings.smoothMotion, showLyricSearch]);
-
-  useEffect(() => {
-    if (rightPanel === 'chords' && activeChordRef.current) {
-      activeChordRef.current.scrollIntoView({ behavior: settings.smoothMotion ? 'smooth' : 'auto', block: 'nearest', inline: 'center' });
-    }
-  }, [activeSegIdx, rightPanel, settings.smoothMotion]);
+  }, [activeIdx, rightPanel, settings.lyricsFollowSung, settings.smoothMotion]);
 
   if (rightPanel === 'closed') return null;
 
-  const handleTanyaSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tanyaInput.trim()) return;
-    setTanyaBusy(true);
-    try {
-      await askAndRunTanya(tanyaInput.trim());
-    } finally {
-      setTanyaBusy(false);
-    }
+  const panelTitle =
+    rightPanel === 'lyrics'
+      ? (isId ? 'Lirik' : 'Lyrics')
+      : rightPanel === 'queue'
+        ? (isId ? 'Antrean' : 'Queue')
+        : rightPanel === 'chords'
+          ? 'Chord'
+          : (isId ? 'Versi lain' : 'Other versions');
+
+  const toggleQuoteLine = (idx: number) => {
+    setSelectedLineIdxs((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : prev.length < 8 ? [...prev, idx].sort((a, b) => a - b) : prev
+    );
   };
 
-  const handleSearchVariants = async (customQ?: string) => {
+  const openCardFromSelection = () => {
+    if (!currentSong || selectedLineIdxs.length === 0) return;
+    const rawLines = lyrics?.synced.length
+      ? lyrics.synced.map((l) => l.text)
+      : (lyrics?.plain || '').split('\n').filter(Boolean);
+    const picked = selectedLineIdxs.map((i) => rawLines[i]).filter(Boolean);
+    setLyricCardModal({ song: currentSong, lines: picked });
+    setSelectQuoteMode(false);
+    setSelectedLineIdxs([]);
+  };
+
+  const loadVariants = async () => {
     if (!currentSong) return;
     setShowVariants(true);
     setVariantsLoading(true);
+    setMenuOpen(false);
     try {
-      const list = await window.auva.searchLyricsVariants(currentSong, customQ);
+      const list = await window.auva.searchLyricsVariants(currentSong);
       setVariants(list);
     } finally {
       setVariantsLoading(false);
     }
   };
 
-  const toggleSelectLine = (idx: number) => {
-    setSelectedLines((prev) => {
-      if (prev.includes(idx)) return prev.filter((x) => x !== idx);
-      if (prev.length >= 8) {
-        showToast(isId ? 'Maksimal 8 baris lirik.' : 'Maximum 8 lyric lines.');
-        return prev;
-      }
-      return [...prev, idx].sort((a, b) => a - b);
-    });
-  };
+  // Current live chord
+  const nowSecMs = currentTime * 1000;
+  const activeChordSeg =
+    chordAnalysis?.segments.find((seg) => nowSecMs >= seg.startMs && nowSecMs < seg.endMs) ??
+    chordAnalysis?.segments[0] ??
+    null;
+  const effectiveShift = transposeSteps - capoFret;
+  const displayLiveChord = activeChordSeg
+    ? simplifyChord(transposeChord(activeChordSeg.chord, effectiveShift), simplifyMode)
+    : null;
+  const transposedSheet = transposeChordSheet(chordContent, effectiveShift);
+  const sheetChords = extractUniqueChords(transposedSheet).map((c) => simplifyChord(c, simplifyMode));
 
-  const quickPrompts = isId
-    ? ['Putar lagu galau', 'Ke reff', 'Buka chord', 'Timer tidur 30 menit', 'Buat playlist santai', 'Nyalakan hitam pekat']
-    : ['Play sad mix', 'Jump to chorus', 'Open chords', 'Sleep timer 30 minutes', 'Make a calm playlist', 'Turn on pure black'];
-
-  const transposedSheet = transposeChordSheet(chordText, chordShift);
-  const uniqueChords =
-    segments.length > 0 && !hasCustomSheet
-      ? Array.from(new Set(segments.map((s) => formatChordName(s.chord))))
-      : extractUniqueChords(transposedSheet).map((c) => simplifyChord(c, chordSimplify, chordAnalysis?.keyLabel));
-
-  const renderChordDiagram = (name: string, compact = false) =>
-    chordInstrument === 'guitar' ? (
-      <GuitarChordSvg key={name} name={name} compact={compact} leftHanded={chordLeftHanded} />
-    ) : (
-      <PianoChordSvg
-        key={name}
-        name={name}
-        compact={compact}
-        labelMode={chordKeyLabels}
-        instrument={chordInstrument}
-      />
-    );
+  const remainingQueue = Math.max(0, queue.length - queueIndex - 1);
 
   return (
-    <aside className="right-drawer" aria-label="Studio panel">
+    <aside className="right-drawer" aria-label={panelTitle}>
+      {/* ULTRA-CLEAN MINIMAL HEADER MATCHING ref_13_lyrics_real.png: Title + 🔍 + ••• + × */}
       <div className="drawer-header">
-        <div className="tab-bar" role="tablist">
+        <h2 className="drawer-title">{panelTitle}</h2>
+        <div className="drawer-header-actions">
+          {rightPanel === 'lyrics' && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShowFindInLyrics((v) => !v)}
+              title={isId ? 'Cari di lirik' : 'Find in lyrics'}
+              aria-label="Cari di lirik"
+            >
+              <IconSearch size={17} />
+            </button>
+          )}
+          {rightPanel === 'queue' && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setSleepModalOpen(true)}
+              title={isId ? 'Timer tidur' : 'Sleep timer'}
+              aria-label="Timer tidur"
+            >
+              <IconTimer size={17} />
+            </button>
+          )}
           <button
             type="button"
-            role="tab"
-            aria-selected={rightPanel === 'lyrics'}
-            className={`tab-btn${rightPanel === 'lyrics' ? ' active' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 11.5 }}
-            onClick={() => setRightPanel('lyrics')}
+            className="icon-btn"
+            onClick={() => setMenuOpen((v) => !v)}
+            title={isId ? 'Lainnya' : 'More'}
+            aria-label="More options"
           >
-            {copy.player.lyrics}
+            <IconMore size={18} />
           </button>
           <button
             type="button"
-            role="tab"
-            aria-selected={rightPanel === 'chords'}
-            className={`tab-btn${rightPanel === 'chords' ? ' active' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 11.5 }}
-            onClick={() => setRightPanel('chords')}
+            className="icon-btn"
+            onClick={() => setRightPanel('closed')}
+            title={isId ? 'Tutup' : 'Close'}
+            aria-label="Close panel"
           >
-            Chord
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rightPanel === 'versions'}
-            className={`tab-btn${rightPanel === 'versions' ? ' active' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 11.5 }}
-            onClick={() => setRightPanel('versions')}
-          >
-            {isId ? 'Versi' : 'Versions'}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rightPanel === 'queue'}
-            className={`tab-btn${rightPanel === 'queue' ? ' active' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 11.5 }}
-            onClick={() => setRightPanel('queue')}
-          >
-            {copy.player.queue} ({queue.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={rightPanel === 'tanya'}
-            className={`tab-btn${rightPanel === 'tanya' ? ' active' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 11.5 }}
-            onClick={() => setRightPanel('tanya')}
-          >
-            Tanya
+            <IconClose size={18} />
           </button>
         </div>
-        <button type="button" className="icon-btn" onClick={() => setRightPanel('closed')} aria-label="Close panel">
-          <IconClose size={16} />
-        </button>
       </div>
 
-      {/* ---- LYRICS 2.0 TAB (10 Providers, Version Picker, Search-in-Lyrics, Select 8 Lines, Per-Kata) ---- */}
-      {rightPanel === 'lyrics' && (
-        <div className="drawer-body">
-          {!currentSong ? (
-            <div className="state-box">
-              <p className="state-title">{copy.player.noTrack}</p>
-              <p className="state-body">{copy.player.selectTrack}</p>
-            </div>
-          ) : lyricsLoading ? (
-            <div className="state-box">
-              <p className="state-body">{copy.lyrics.loading}</p>
-              <div className="skeleton-line" style={{ width: '80%' }} />
-              <div className="skeleton-line" style={{ width: '65%' }} />
-              <div className="skeleton-line" style={{ width: '72%' }} />
-            </div>
-          ) : !lyrics ? (
-            <div className="state-box">
-              <p className="state-title">{copy.lyrics.empty}</p>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                <button type="button" className="btn-secondary" onClick={() => refreshLyrics(currentSong, 'LrcLib')}>
-                  <IconRefresh size={14} /> {copy.lyrics.retry}
-                </button>
-                <button type="button" className="btn-primary" onClick={() => handleSearchVariants()}>
-                  {isId ? 'Cari Semua Sumber' : 'Search All Providers'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* Top Controls: Source + Sync Shift */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'space-between' }}>
-                <select
-                  className="select-input"
-                  style={{ minHeight: 28, padding: '0 8px', fontSize: 11.5 }}
-                  value={lyrics.source}
-                  aria-label={copy.lyrics.source}
-                  onChange={(e) => refreshLyrics(currentSong, e.target.value)}
-                >
-                  {(lyrics.availableSources ?? ['BetterLyrics', 'LrcLib', 'lrc.red', 'BiniLyrics', 'Unison', 'Paxsenix', 'KuGou', 'File']).map((src) => (
-                    <option key={src} value={src}>
-                      {copy.lyrics.source}: {src}
-                    </option>
-                  ))}
-                </select>
-                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                  <button type="button" className="btn-ghost" style={{ minHeight: 26, fontSize: 11.5 }} onClick={() => adjustLyricsShift(-250)}>
-                    -0.25s
-                  </button>
-                  <span className="tanya-meta-chip">
-                    {lyrics.timingShiftMs >= 0 ? '+' : ''}
-                    {(lyrics.timingShiftMs / 1000).toFixed(2)}s
-                  </span>
-                  <button type="button" className="btn-ghost" style={{ minHeight: 26, fontSize: 11.5 }} onClick={() => adjustLyricsShift(250)}>
-                    +0.25s
-                  </button>
-                </div>
-              </div>
+      {/* CLEAN GLASS MORE-OPTIONS POPOVER (holds provider, offset, translate, chord/version/queue switch, select lines!) */}
+      {menuOpen && (
+        <div className="drawer-menu-popover">
+          <div className="tab-bar" style={{ width: '100%', justifyContent: 'space-between' }}>
+            {(
+              [
+                ['lyrics', 'Lirik'],
+                ['chords', 'Chord'],
+                ['versions', 'Versi'],
+                ['queue', 'Antrean'],
+              ] as const
+            ).map(([m, lbl]) => (
+              <button
+                key={m}
+                type="button"
+                className={`tab-btn${rightPanel === m ? ' active' : ''}`}
+                style={{ padding: '5px 10px', fontSize: 12 }}
+                onClick={() => {
+                  setRightPanel(m);
+                  setMenuOpen(false);
+                }}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
 
-              {/* Action Pills: Translate, Versi Lirik, Cari di Lirik, Pilih Baris, Ke Reff */}
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }}
-                  onClick={runLyricsTranslation}
-                  disabled={translating}
-                >
-                  {translating ? copy.lyrics.translating : `${copy.lyrics.translate} (${settings.translationTargetLang.toUpperCase()})`}
-                </button>
-                <button
-                  type="button"
-                  className={showVariants ? 'btn-primary' : 'btn-secondary'}
-                  style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }}
-                  onClick={() => (showVariants ? setShowVariants(false) : handleSearchVariants())}
-                >
-                  {isId ? 'Versi lirik' : 'Versions'}
-                </button>
-                <button
-                  type="button"
-                  className={showLyricSearch ? 'btn-primary' : 'btn-secondary'}
-                  style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }}
-                  onClick={() => setShowLyricSearch((v) => !v)}
-                >
-                  {isId ? 'Cari' : 'Find'}
-                </button>
-                <button
-                  type="button"
-                  className={selectLinesMode ? 'btn-primary' : 'btn-secondary'}
-                  style={{ minHeight: 30, fontSize: 11.5, padding: '0 10px' }}
-                  onClick={() => {
-                    setSelectLinesMode((v) => !v);
-                    setSelectedLines([]);
+          {rightPanel === 'lyrics' && currentSong && (
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Sumber lirik</span>
+                <select
+                  className="text-input"
+                  style={{ height: 34, fontSize: 12.5 }}
+                  value={lyrics?.source || 'BetterLyrics'}
+                  onChange={(e) => {
+                    refreshLyrics(currentSong, e.target.value);
+                    setMenuOpen(false);
                   }}
                 >
-                  {isId ? 'Pilih baris' : 'Select'}
-                </button>
-                {chorusMarks.length > 0 && (
-                  <button type="button" className="reff-pill-btn" onClick={jumpToReff}>
-                    {isId ? 'Ke Reff' : 'Chorus'}
-                  </button>
-                )}
+                  {LYRICS_SOURCES.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
               </div>
 
-              {/* Search inside lyrics bar */}
-              {showLyricSearch && (
-                <div className="form-row">
-                  <input
-                    type="search"
-                    className="text-input"
-                    value={lyricSearch}
-                    onChange={(e) => setLyricSearch(e.target.value)}
-                    placeholder={isId ? 'Cari kata di lirik ini...' : 'Find word in lyrics...'}
-                  />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Waktu</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button type="button" className="preset-chip" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => adjustLyricsShift(-250)}>-0,25 dtk</button>
+                  <button type="button" className="preset-chip" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => adjustLyricsShift(-shiftMs)}>
+                    {(shiftMs / 1000).toFixed(2)}s
+                  </button>
+                  <button type="button" className="preset-chip" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => adjustLyricsShift(250)}>+0,25 dtk</button>
                 </div>
-              )}
+              </div>
 
-              {/* Multi-provider Lyrics Version Switcher + Manual Query */}
-              {showVariants && (
-                <div className="panel-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <form
-                    className="form-row"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleSearchVariants(variantQuery);
-                    }}
-                  >
-                    <input
-                      type="text"
-                      className="text-input"
-                      style={{ fontSize: 12 }}
-                      value={variantQuery}
-                      onChange={(e) => setVariantQuery(e.target.value)}
-                      placeholder={isId ? 'Cari judul - artis lain...' : 'Search alternate title - artist...'}
-                    />
-                    <button type="submit" className="btn-primary" style={{ minHeight: 32, fontSize: 11.5 }} disabled={variantsLoading}>
-                      {isId ? 'Cari' : 'Go'}
-                    </button>
-                  </form>
-                  {variantsLoading ? (
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{isId ? 'Mencari di semua sumber...' : 'Querying all sources...'}</div>
-                  ) : variants.length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{isId ? 'Tidak ada versi lain ditemukan.' : 'No alternate versions found.'}</div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {variants.map((v, idx) => (
-                        <button
-                          key={`${v.source}_${idx}`}
-                          type="button"
-                          className="btn-secondary"
-                          style={{ justifyContent: 'space-between', minHeight: 32, fontSize: 12 }}
-                          onClick={() => {
-                            setLyricsDirect(v);
-                            setShowVariants(false);
-                            showToast(isId ? `Memakai lirik dari ${v.source}` : `Switched lyrics to ${v.source}`);
-                          }}
-                        >
-                          <span>{v.source}</span>
-                          <span className="tanya-meta-chip">
-                            {v.hasWordTiming ? (isId ? 'Per kata' : 'Word-sync') : v.synced.length > 0 ? (isId ? 'Per baris' : 'Synced') : 'Teks'}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="context-menu-sep" />
 
-              {/* Selected Lines Actions Bar (max 8 lines -> Copy or Card) */}
-              {selectLinesMode && (
-                <div className="panel-card" style={{ padding: '8px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    {selectedLines.length} / 8 {isId ? 'baris dipilih' : 'lines selected'}
-                  </span>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ minHeight: 28, fontSize: 11.5 }}
-                      disabled={selectedLines.length === 0}
-                      onClick={() => {
-                        const txt = selectedLines.map((idx) => syncedLines[idx]?.text || '').filter(Boolean).join('\n');
-                        navigator.clipboard?.writeText(txt);
-                        showToast(isId ? `${selectedLines.length} baris lirik disalin.` : `${selectedLines.length} lines copied.`);
-                      }}
-                    >
-                      {isId ? 'Salin' : 'Copy'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      style={{ minHeight: 28, fontSize: 11.5 }}
-                      disabled={selectedLines.length === 0}
-                      onClick={() => setActiveTab('studio')}
-                    >
-                      {isId ? 'Buat Gambar' : 'Make Card'}
-                    </button>
-                  </div>
-                </div>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  runLyricsTranslation();
+                  setMenuOpen(false);
+                }}
+              >
+                {translating ? 'Menerjemahkan...' : `Terjemahkan (${settings.translationTargetLang.toUpperCase()})`}
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setSelectQuoteMode((v) => !v);
+                  setSelectedLineIdxs([]);
+                  setMenuOpen(false);
+                }}
+              >
+                {selectQuoteMode ? 'Batal pilih baris' : 'Pilih baris -> Gambar lirik'}
+              </button>
+              <button type="button" className="context-menu-item" onClick={loadVariants}>
+                Ganti versi lirik
+              </button>
+              {chorusMarks.length > 0 && (
+                <button
+                  type="button"
+                  className="context-menu-item"
+                  onClick={() => {
+                    jumpToReff();
+                    setMenuOpen(false);
+                  }}
+                >
+                  Ke Reff
+                </button>
               )}
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  setSleepModalOpen(true);
+                  setMenuOpen(false);
+                }}
+              >
+                Timer tidur
+              </button>
+            </>
+          )}
 
-              {showInstrumentalDots && (
-                <div className="instrumental-dots" aria-label="Instrumental pause">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-              )}
-
-              {syncedLines.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: `${Math.max(6, settings.lyricsLineGap - 8)}px`, paddingBottom: 32 }}>
-                  {syncedLines.map((line, i) => {
-                    const q = lyricSearch.trim().toLowerCase();
-                    if (q && !line.text.toLowerCase().includes(q)) return null;
-                    const isActive = i === activeIndex;
-                    const isSel = selectedLines.includes(i);
-                    const rom = romanizedLines[i];
-                    const tr = translatedLines[i];
-                    const replaceWithTr = settings.translationDisplayMode === 'replace' && Boolean(tr);
-                    const showMain = replaceWithTr ? tr! : settings.romanizeMode === 'instead' && rom ? rom : line.text;
-                    const showSubRom = !replaceWithTr && settings.romanizeMode === 'under' && rom ? rom : '';
-                    return (
-                      <button
-                        key={`${line.timeMs}_${i}`}
-                        ref={isActive ? activeLineRef : null}
-                        type="button"
-                        className={`lyric-line-btn${isActive ? ' active' : settings.lyricsSoftOthers ? ' soft' : ''}`}
-                        style={{
-                          fontSize: `${Math.max(14, settings.lyricsFontSize - 3)}px`,
-                          textAlign: settings.lyricsAlign === 'center' ? 'center' : line.isDuetAlt ? 'right' : 'left',
-                          outline: isSel ? '2px solid var(--accent)' : undefined,
-                          background: isSel ? 'var(--accent-soft)' : undefined,
-                        }}
-                        onClick={() => {
-                          if (selectLinesMode) toggleSelectLine(i);
-                          else seekTo(Math.max(0, (line.timeMs - lyrics.timingShiftMs) / 1000));
-                        }}
-                      >
-                        {line.words && line.words.length > 1 && isActive && !replaceWithTr ? (
-                          <span>
-                            {line.words.map((w, wi) => (
-                              <span
-                                key={wi}
-                                style={{
-                                  color: shiftedMs >= w.timeMs ? 'var(--accent-text)' : 'var(--ink-muted)',
-                                  transition: 'color 0.12s ease',
-                                }}
-                              >
-                                {w.text}
-                              </span>
-                            ))}
-                          </span>
-                        ) : (
-                          <span>{showMain}</span>
-                        )}
-                        {showSubRom && <span className="lyric-roman">{showSubRom}</span>}
-                        {tr && !replaceWithTr && <span className="lyric-trans">{tr}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.75, color: 'var(--ink)', fontSize: 15 }}>
-                  {(lyrics.plain ?? '').split('\n').map((l, i) => (
-                    <div key={i} style={{ marginBottom: 8 }}>
-                      <div>{settings.romanizeMode === 'instead' && romanizedLines[i] ? romanizedLines[i] : l}</div>
-                      {settings.romanizeMode === 'under' && romanizedLines[i] && <div className="lyric-roman">{romanizedLines[i]}</div>}
-                      {translatedLines[i] && <div className="lyric-trans">{translatedLines[i]}</div>}
-                    </div>
-                  ))}
-                </div>
-              )}
+          {rightPanel === 'queue' && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  updateSettings({ queueLocked: !settings.queueLocked });
+                  setMenuOpen(false);
+                }}
+              >
+                <IconLock size={14} locked={settings.queueLocked} /> {settings.queueLocked ? 'Buka kunci antrean' : 'Kunci antrean'}
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  updateSettings({ autoplay: !settings.autoplay });
+                  setMenuOpen(false);
+                }}
+              >
+                Lanjut otomatis: {settings.autoplay ? 'Nyala' : 'Mati'}
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                style={{ color: 'var(--danger)' }}
+                onClick={() => {
+                  clearQueue();
+                  setMenuOpen(false);
+                }}
+              >
+                <IconTrash size={14} /> Kosongkan antrean
+              </button>
             </>
           )}
         </div>
       )}
 
-      {/* ---- MULTI-INSTRUMENT CHORD VIEWER TAB (Guitar + Lefty + Piano + Pianika Not Angka + Simplify) ---- */}
-      {rightPanel === 'chords' && (
-        <div className="drawer-body">
-          {!currentSong ? (
-            <div className="state-box">
-              <p className="state-title">{copy.player.noTrack}</p>
-              <p className="state-body">{copy.player.selectTrack}</p>
+      {/* BODY */}
+      <div className="drawer-body">
+        {/* 1. LIRIK VIEW (exact ref_13_lyrics_real.png: instant big bold synced lyrics!) */}
+        {rightPanel === 'lyrics' && (
+          <>
+            {showFindInLyrics && (
+              <div className="search-bar-wrap" style={{ marginBottom: 4 }}>
+                <IconSearch size={14} />
+                <input
+                  type="text"
+                  className="search-input"
+                  autoFocus
+                  value={lyricFindQ}
+                  onChange={(e) => setLyricFindQ(e.target.value)}
+                  placeholder={isId ? 'Cari kata di lirik...' : 'Search lyrics...'}
+                />
+                {lyricFindQ && (
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => setLyricFindQ('')}>
+                    <IconClose size={13} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {selectQuoteMode && (
+              <div className="banner-warn" style={{ padding: '10px 12px', fontSize: 12.5 }}>
+                <span>{selectedLineIdxs.length}/8 baris dipilih</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="btn-primary" style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }} disabled={selectedLineIdxs.length === 0} onClick={openCardFromSelection}>
+                    Gambar lirik
+                  </button>
+                  <button type="button" className="btn-secondary" style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }} onClick={() => setSelectQuoteMode(false)}>
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showVariants && (
+              <div className="panel-card" style={{ padding: 14, gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 13 }}>Versi lirik</strong>
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => setShowVariants(false)}>
+                    <IconClose size={13} />
+                  </button>
+                </div>
+                {variantsLoading ? (
+                  <div className="setting-desc">Mencari versi lirik...</div>
+                ) : variants.length === 0 ? (
+                  <div className="setting-desc">Tidak ada versi lain ditemukan.</div>
+                ) : (
+                  variants.map((v, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      className="context-menu-item"
+                      onClick={() => {
+                        setLyricsDirect(v);
+                        setShowVariants(false);
+                        showToast(`Lirik dari ${v.source}`);
+                      }}
+                    >
+                      <span>{v.source} ({v.synced.length > 0 ? `${v.synced.length} baris tersinkron` : 'teks'})</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {!currentSong ? (
+              <div className="state-box" style={{ background: 'transparent', border: 'none' }}>
+                <p className="state-body">{isId ? 'Putar lagu untuk melihat lirik.' : 'Play a song to view lyrics.'}</p>
+              </div>
+            ) : lyricsLoading ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 12 }}>
+                <div className="skeleton-line" style={{ width: '82%', height: 20 }} />
+                <div className="skeleton-line" style={{ width: '68%', height: 20 }} />
+                <div className="skeleton-line" style={{ width: '90%', height: 20 }} />
+                <div className="skeleton-line" style={{ width: '60%', height: 20 }} />
+              </div>
+            ) : lyrics?.synced && lyrics.synced.length > 0 ? (
+              <div className="lyrics-stack">
+                {lyrics.synced.map((line, i) => {
+                  const isMatch = lyricFindQ.trim() && line.text.toLowerCase().includes(lyricFindQ.trim().toLowerCase());
+                  if (lyricFindQ.trim() && !isMatch) return null;
+                  const isActive = i === activeIdx;
+                  const isPast = activeIdx >= 0 && i < activeIdx;
+                  const isSelected = selectedLineIdxs.includes(i);
+                  const rom = settings.romanizeMode !== 'off' ? romanizedLines[i] : '';
+                  const tr = translatedLines[i] || '';
+                  return (
+                    <button
+                      key={`${line.timeMs}-${i}`}
+                      ref={isActive ? activeLineRef : null}
+                      type="button"
+                      className={`lyric-line${isActive ? ' active' : isPast ? ' past' : ''}${isSelected ? ' selected-quote' : ''}`}
+                      onClick={() => (selectQuoteMode ? toggleQuoteLine(i) : seekTo(Math.max(0, (line.timeMs - shiftMs) / 1000)))}
+                    >
+                      <span>{settings.romanizeMode === 'instead' && rom ? rom : line.text}</span>
+                      {settings.romanizeMode === 'under' && rom && rom !== line.text && <span className="lyric-roman">{rom}</span>}
+                      {tr && <span className="lyric-trans">{tr}</span>}
+                    </button>
+                  );
+                })}
+                <div style={{ fontSize: 11.5, color: 'var(--ink-subtle)', marginTop: 12 }}>
+                  Lirik dari {lyrics.source}.
+                </div>
+              </div>
+            ) : lyrics?.plain ? (
+              <div className="lyrics-stack">
+                {lyrics.plain.split('\n').map((ln, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`lyric-line${selectedLineIdxs.includes(i) ? ' selected-quote' : ''}`}
+                    style={{ color: 'var(--ink)', opacity: 0.88 }}
+                    onClick={() => selectQuoteMode && toggleQuoteLine(i)}
+                  >
+                    {ln || ' '}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="state-box" style={{ background: 'transparent', border: 'none' }}>
+                <p className="state-body">{isId ? 'Belum ada lirik untuk lagu ini.' : 'No lyrics found for this song.'}</p>
+                <button type="button" className="btn-secondary" onClick={() => refreshLyrics(currentSong)}>
+                  <IconRefresh size={14} /> {isId ? 'Cari lagi' : 'Try again'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* 2. ANTREAN VIEW */}
+        {rightPanel === 'queue' && (
+          <>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              {remainingQueue} {isId ? 'lagu lagi' : 'more songs'}
             </div>
-          ) : (
-            <>
-              {/* Instrument & Simplify Selector */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
+            {queue.length === 0 ? (
+              <div className="state-box" style={{ background: 'transparent', border: 'none' }}>
+                <p className="state-body">{isId ? 'Antrean masih kosong.' : 'Queue is empty.'}</p>
+              </div>
+            ) : (
+              <div className="track-list">
+                {queue.map((s, idx) => (
+                  <div
+                    key={`${s.id}-${idx}`}
+                    className={`track-row${idx === queueIndex ? ' playing' : ''}`}
+                    style={{ gridTemplateColumns: 'auto 1fr auto', padding: '7px 8px' }}
+                  >
+                    <div className="track-thumb-wrap" style={{ width: 38, height: 38 }}>
+                      {s.thumbnailUrl && <img className="track-thumb" src={s.thumbnailUrl} alt="" />}
+                    </div>
+                    <div className="track-info" onClick={() => playSong(s, queue)}>
+                      <div className="track-title" style={{ fontSize: 13.5 }}>{s.title}</div>
+                      <div className="track-artist" style={{ fontSize: 12 }}>{s.artistNames}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 2 }}>
+                      <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} disabled={idx === 0} onClick={() => moveQueueItem(idx, idx - 1)}><IconArrowUp size={13} /></button>
+                      <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} disabled={idx === queue.length - 1} onClick={() => moveQueueItem(idx, idx + 1)}><IconArrowDown size={13} /></button>
+                      <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => removeFromQueue(idx)}><IconClose size={13} /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* 3. CHORD MULTI-INSTRUMEN (Gitar, Kidal, Piano, Pianika 1-2-3 / Do-Re-Mi) */}
+        {rightPanel === 'chords' && (
+          <>
+            {!currentSong ? (
+              <p className="state-body">{isId ? 'Putar lagu untuk mendeteksi chord.' : 'Play a song to detect chords.'}</p>
+            ) : (
+              <>
+                <div className="chord-live-spotlight">
+                  <div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      {chordAnalysis ? `Kunci ${chordAnalysis.keyLabel} · ${chordAnalysis.bpm} BPM` : 'Dideteksi otomatis'}
+                    </div>
+                    <div className="chord-live-big">{displayLiveChord || '-'}</div>
+                  </div>
+                  {displayLiveChord &&
+                    (instrument === 'guitar' ? (
+                      <GuitarChordSvg name={displayLiveChord} compact leftHanded={leftHanded} />
+                    ) : (
+                      <PianoChordSvg name={displayLiveChord} instrument={instrument} labelMode={keyLabels} compact />
+                    ))}
+                </div>
+
                 <div className="preset-chips">
                   {(['guitar', 'piano', 'pianika'] as ChordInstrument[]).map((inst) => (
                     <button
                       key={inst}
                       type="button"
-                      className={`preset-chip${chordInstrument === inst ? ' active' : ''}`}
-                      onClick={() => updateSettings({ chordInstrument: inst })}
+                      className={`preset-chip${instrument === inst ? ' active' : ''}`}
+                      onClick={() => {
+                        setInstrument(inst);
+                        updateSettings({ chordInstrument: inst });
+                      }}
                     >
-                      {inst === 'guitar' ? (isId ? 'Gitar' : 'Guitar') : inst === 'piano' ? 'Piano' : 'Pianika'}
+                      {inst === 'guitar' ? 'Gitar' : inst === 'piano' ? 'Piano' : 'Pianika'}
                     </button>
                   ))}
-                </div>
-                {chordInstrument === 'guitar' ? (
-                  <button
-                    type="button"
-                    className={`preset-chip${chordLeftHanded ? ' active' : ''}`}
-                    onClick={() => updateSettings({ chordLeftHanded: !chordLeftHanded })}
-                  >
-                    {isId ? 'Kidal' : 'Left-handed'}
-                  </button>
-                ) : (
-                  <div className="preset-chips">
-                    {(['numbers', 'solfege', 'letters'] as ChordKeyLabelMode[]).map((lm) => (
+                  {instrument === 'guitar' ? (
+                    <button
+                      type="button"
+                      className={`preset-chip${leftHanded ? ' active' : ''}`}
+                      onClick={() => {
+                        setLeftHanded((v) => !v);
+                        updateSettings({ chordLeftHanded: !leftHanded });
+                      }}
+                    >
+                      {leftHanded ? 'Tangan kiri' : 'Tangan kanan'}
+                    </button>
+                  ) : (
+                    (['numbers', 'solfege', 'letters'] as ChordKeyLabelMode[]).map((lm) => (
                       <button
                         key={lm}
                         type="button"
-                        className={`preset-chip${chordKeyLabels === lm ? ' active' : ''}`}
-                        onClick={() => updateSettings({ chordKeyLabels: lm })}
+                        className={`preset-chip${keyLabels === lm ? ' active' : ''}`}
+                        onClick={() => {
+                          setKeyLabels(lm);
+                          updateSettings({ chordKeyLabels: lm });
+                        }}
                       >
                         {lm === 'numbers' ? '1 2 3' : lm === 'solfege' ? 'Do Re Mi' : 'C D E'}
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    ))
+                  )}
+                </div>
 
-              {/* Simplification Mode (Asli / Mudah / Kunci C) + Audio Analyze */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
                 <div className="preset-chips">
-                  {([
-                    { id: 'original', label: isId ? 'Asli' : 'Original' },
-                    { id: 'easy', label: isId ? 'Mudah' : 'Easy' },
-                    { id: 'key_c', label: isId ? 'Kunci C' : 'Key of C' },
-                  ] as Array<{ id: ChordSimplifyMode; label: string }>).map((sm) => (
-                    <button
-                      key={sm.id}
-                      type="button"
-                      className={`preset-chip${chordSimplify === sm.id ? ' active' : ''}`}
-                      onClick={() => updateSettings({ chordSimplifyMode: sm.id })}
-                    >
-                      {sm.label}
+                  {(
+                    [
+                      ['original', 'Asli'],
+                      ['easy', 'Mudah'],
+                      ['key_c', 'Kunci C'],
+                    ] as Array<[ChordSimplifyMode, string]>
+                  ).map(([m, lbl]) => (
+                    <button key={m} type="button" className={`preset-chip${simplifyMode === m ? ' active' : ''}`} onClick={() => setSimplifyMode(m)}>
+                      {lbl}
                     </button>
                   ))}
-                </div>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ minHeight: 28, fontSize: 11.5, padding: '0 10px' }}
-                  disabled={analyzingChords || !streamInfo?.url}
-                  onClick={() => runChordAnalysis(true)}
-                >
-                  <IconWave size={13} />
-                  {analyzingChords ? (isId ? 'Menganalisis...' : 'Analyzing...') : isId ? 'Analisis Audio' : 'Analyze'}
-                </button>
-              </div>
-
-              {/* Key + BPM + Transpose & Capo */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                  {chordAnalysis && (
-                    <span className="tanya-meta-chip">
-                      {transposeChord(chordAnalysis.keyLabel.split(' ')[0], chordShift)} · {chordAnalysis.bpm} BPM
-                    </span>
-                  )}
-                  <button type="button" className="btn-ghost" style={{ minHeight: 26, padding: '0 6px' }} onClick={() => setTranspose((t) => Math.max(-6, t - 1))}>
-                    -1
+                  <button type="button" className="preset-chip" onClick={() => setCapoFret((c) => (c + 1) % 8)}>
+                    {capoFret === 0 ? 'Tanpa capo' : `Capo ${capoFret}`}
                   </button>
-                  <span className="tanya-meta-chip">{transpose >= 0 ? `+${transpose}` : transpose}</span>
-                  <button type="button" className="btn-ghost" style={{ minHeight: 26, padding: '0 6px' }} onClick={() => setTranspose((t) => Math.min(6, t + 1))}>
-                    +1
+                  <button type="button" className="preset-chip" onClick={() => runChordAnalysis(true)} disabled={analyzingChords}>
+                    <IconWave size={12} /> {analyzingChords ? 'Menganalisis...' : 'Deteksi ulang'}
                   </button>
                 </div>
-                <select
-                  className="select-input"
-                  style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
-                  value={capo}
-                  onChange={(e) => setCapo(parseInt(e.target.value, 10))}
-                >
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map((c) => (
-                    <option key={c} value={c}>
-                      {c === 0 ? 'Capo Off' : `Capo ${c}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
 
-              {analyzingChords && !chordAnalysis && (
-                <div className="panel-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                    {isId ? 'Mendeteksi chromagram, nada dasar, dan progresi chord dari audio...' : 'Detecting chromagram, key, and chord progression...'}
-                  </div>
-                  <div className="skeleton-line" style={{ width: '75%' }} />
-                </div>
-              )}
-
-              {activeChordDisplay && (
-                <div className="chord-live-spotlight" style={{ flexWrap: 'wrap', gap: 10 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{isId ? 'Chord sekarang' : 'Now playing'}</span>
-                    <div className="chord-live-big">{activeChordDisplay}</div>
-                    {nextChordDisplay && (
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                        {isId ? 'Berikutnya' : 'Next'}: <strong style={{ color: 'var(--ink)' }}>{nextChordDisplay}</strong>
-                      </span>
-                    )}
-                  </div>
-                  {renderChordDiagram(activeChordDisplay, false)}
-                </div>
-              )}
-
-              {segments.length > 0 && !editingChords && (
-                <div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                    {isId ? 'Timeline Chord Sinkron (klik untuk lompat)' : 'Synced Chord Timeline (click to seek)'}
-                  </div>
+                {chordAnalysis && chordAnalysis.segments.length > 0 && (
                   <div className="chord-timeline-strip">
-                    {segments.map((seg, idx) => {
-                      const label = formatChordName(seg.chord);
-                      const isActive = idx === activeSegIdx;
+                    {chordAnalysis.segments.slice(0, 32).map((seg, idx) => {
+                      const active = nowSecMs >= seg.startMs && nowSecMs < seg.endMs;
                       return (
                         <button
-                          key={`${seg.startMs}_${idx}`}
-                          ref={isActive ? activeChordRef : null}
+                          key={idx}
                           type="button"
-                          className={`chord-seg-pill${isActive ? ' active' : ''}`}
+                          className={`chord-seg-pill${active ? ' active' : ''}`}
                           onClick={() => seekTo(seg.startMs / 1000)}
-                          title={`${label} · ${formatTime(seg.startMs / 1000)}`}
                         >
-                          <span className="chord-seg-name">{label}</span>
+                          <span className="chord-seg-name">{simplifyChord(transposeChord(seg.chord, effectiveShift), simplifyMode)}</span>
                           <span className="chord-seg-time">{formatTime(seg.startMs / 1000)}</span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
-              )}
+                )}
 
-              {uniqueChords.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  {uniqueChords.slice(0, 6).map((c) => renderChordDiagram(c, true))}
-                </div>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{isId ? 'Lembar Chord' : 'Chord Sheet'}</span>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ minHeight: 28, fontSize: 12 }}
-                  onClick={async () => {
-                    if (editingChords) {
-                      await window.auva.saveChordSheet({
-                        songId: currentSong.id,
-                        keyLabel: chordAnalysis?.keyLabel || uniqueChords[0] || 'C',
-                        capo,
-                        transpose,
-                        content: chordText,
-                        updatedAt: Date.now(),
-                      });
-                      setHasCustomSheet(true);
-                      setEditingChords(false);
-                      showToast(isId ? 'Chord disimpan ke Pustaka.' : 'Chords saved.');
-                    } else {
-                      setEditingChords(true);
-                    }
-                  }}
-                >
-                  {editingChords ? (isId ? 'Simpan' : 'Save') : 'Edit'}
-                </button>
-              </div>
-
-              {editingChords ? (
-                <textarea
-                  className="text-input"
-                  rows={12}
-                  style={{ width: '100%', padding: 10, fontFamily: 'var(--font-mono)', fontSize: 12.5 }}
-                  value={chordText}
-                  onChange={(e) => setChordText(e.target.value)}
-                />
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13.5, lineHeight: 1.65 }}>
-                  {transposedSheet.split('\n').map((row, idx) => (
-                    <div key={idx}>
-                      {row.split(/(\[[A-G][#b]?[^\]]*\])/g).map((seg, j) =>
-                        seg.startsWith('[') && seg.endsWith(']') ? (
-                          <span
-                            key={j}
-                            style={{
-                              fontFamily: 'var(--font-mono)',
-                              fontWeight: 700,
-                              color: 'var(--accent-text)',
-                              background: 'var(--accent-soft)',
-                              padding: '1px 5px',
-                              borderRadius: 5,
-                              marginRight: 4,
-                            }}
-                          >
-                            {simplifyChord(seg.slice(1, -1), chordSimplify, chordAnalysis?.keyLabel)}
-                          </span>
-                        ) : (
-                          <span key={j}>{seg}</span>
-                        )
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-
-      {/* ---- VERSI LAIN TAB (Acoustic, Live, Cover, Slowed, Remix) ---- */}
-      {rightPanel === 'versions' && (
-        <div className="drawer-body">
-          {!currentSong ? (
-            <div className="state-box">
-              <p className="state-title">{copy.player.noTrack}</p>
-            </div>
-          ) : versionsLoading ? (
-            <div className="state-box">
-              <p className="state-body">{isId ? 'Mencari versi akustik, live, cover, dan remix...' : 'Searching acoustic, live, cover, and remix versions...'}</p>
-              <div className="skeleton-line" style={{ width: '80%' }} />
-              <div className="skeleton-line" style={{ width: '65%' }} />
-            </div>
-          ) : otherVersions.length === 0 ? (
-            <div className="state-box">
-              <p className="state-body">{isId ? 'Tidak ada versi lain ditemukan.' : 'No other versions found.'}</p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                {isId ? `Versi lain dari "${currentSong.title}"` : `Other versions of "${currentSong.title}"`}
-              </div>
-              {otherVersions.map((v) => (
-                <div key={v.id} className="track-row" style={{ padding: '6px 8px' }}>
-                  <div className="track-thumb-wrap" style={{ width: 40, height: 40 }}>
-                    {v.thumbnailUrl && <img className="track-thumb" src={v.thumbnailUrl} alt="" />}
+                {sheetChords.length > 0 && (
+                  <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 6 }}>
+                    {sheetChords.slice(0, 10).map((c) =>
+                      instrument === 'guitar' ? (
+                        <GuitarChordSvg key={c} name={c} leftHanded={leftHanded} />
+                      ) : (
+                        <PianoChordSvg key={c} name={c} instrument={instrument} labelMode={keyLabels} />
+                      )
+                    )}
                   </div>
-                  <div
-                    className="track-info"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => playSong(v, [v, ...otherVersions.filter((x) => x.id !== v.id)])}
-                    onKeyDown={(e) => e.key === 'Enter' && playSong(v, otherVersions)}
-                  >
-                    <div className="track-title">{v.title}</div>
-                    <div className="track-artist">{v.artistNames}</div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Transpose: {transposeSteps > 0 ? `+${transposeSteps}` : transposeSteps}</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" className="preset-chip" onClick={() => setTransposeSteps((t) => Math.max(-6, t - 1))}>-</button>
+                    <button type="button" className="preset-chip" onClick={() => setTransposeSteps((t) => Math.min(6, t + 1))}>+</button>
+                    <button type="button" className="preset-chip" onClick={() => setEditingChord((v) => !v)}>
+                      {editingChord ? 'Tutup editor' : 'Edit'}
+                    </button>
                   </div>
-                  {v.durationSec && <span className="time-code">{formatTime(v.durationSec)}</span>}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* ---- QUEUE TAB ---- */}
-      {rightPanel === 'queue' && (
-        <div className="drawer-body">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>{copy.queue.upNext}</span>
-              {radioLoading && <span className="tanya-meta-chip">Radio...</span>}
-            </div>
-            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-              <button
-                type="button"
-                className={`icon-btn${settings.queueLocked ? ' active' : ''}`}
-                onClick={() => updateSettings({ queueLocked: !settings.queueLocked })}
-                title={isId ? (settings.queueLocked ? 'Buka kunci antrean' : 'Kunci antrean') : settings.queueLocked ? 'Unlock queue' : 'Lock queue'}
-                aria-label="Lock queue"
-              >
-                <IconLock size={14} locked={settings.queueLocked} />
-              </button>
-              {queue.length > 1 && (
-                <button type="button" className="btn-ghost" onClick={clearQueue}>
-                  {copy.queue.clear}
-                </button>
-              )}
-            </div>
-          </div>
-          {queue.length === 0 ? (
-            <div className="state-box">
-              <p className="state-body">{copy.queue.empty}</p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {queue.map((song, idx) => {
-                const isCur = idx === queueIndex;
-                return (
-                  <div key={`${song.id}_${idx}`} className={`track-row${isCur ? ' playing' : ''}`} style={{ padding: '6px 8px' }}>
-                    <div className="track-thumb-wrap" style={{ width: 38, height: 38 }}>
-                      {song.thumbnailUrl && <img className="track-thumb" src={song.thumbnailUrl} alt="" />}
-                    </div>
-                    <div
-                      className="track-info"
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => playSong(song, queue)}
-                      onKeyDown={(e) => e.key === 'Enter' && playSong(song, queue)}
-                    >
-                      <div className="track-title">{song.title}</div>
-                      <div className="track-artist">{song.artistNames}</div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        disabled={idx === 0}
-                        onClick={() => moveQueueItem(idx, idx - 1)}
-                        aria-label="Move up"
-                      >
-                        <IconArrowUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        disabled={idx === queue.length - 1}
-                        onClick={() => moveQueueItem(idx, idx + 1)}
-                        aria-label="Move down"
-                      >
-                        <IconArrowDown size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        style={{ width: 26, height: 26 }}
-                        onClick={() => removeFromQueue(idx)}
-                        aria-label={copy.queue.remove}
-                      >
-                        <IconTrash size={13} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ---- TANYA AUVA LOCAL ONNX DRAWER ---- */}
-      {rightPanel === 'tanya' && (
-        <div className="drawer-body">
-          <div className="tanya-card" style={{ padding: 14 }}>
-            <div className="tanya-title-row">
-              <IconTanya size={16} />
-              <span>{copy.search.tanyaBannerTitle}</span>
-            </div>
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)' }}>{copy.search.tanyaBannerSub}</p>
-            <form onSubmit={handleTanyaSubmit} className="form-row">
-              <input
-                type="text"
-                className="text-input"
-                style={{ minWidth: 0 }}
-                value={tanyaInput}
-                onChange={(e) => setTanyaInput(e.target.value)}
-                placeholder={isId ? 'Tanya atau suruh sesuatu...' : 'Ask or command something...'}
-              />
-              <button type="submit" className="btn-primary" disabled={tanyaBusy || !tanyaInput.trim()}>
-                {copy.search.tanyaExecute}
-              </button>
-            </form>
-            <div className="preset-chips">
-              {quickPrompts.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className="preset-chip"
-                  onClick={() => {
-                    setTanyaInput(p);
-                    askAndRunTanya(p);
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {lastTanya && (
-            <div className="panel-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                <span className="tanya-meta-chip">{lastTanya.intent}</span>
-                <span className="tanya-meta-chip">
-                  {(lastTanya.confidence * 100).toFixed(1)}% · {lastTanya.inferenceMs} ms
-                </span>
-              </div>
-              <p className="tanya-reply">{isId ? lastTanya.replyId : lastTanya.replyEn}</p>
-
-              {lastTanya.problemMatch && (
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', borderTop: '1px solid var(--border)', paddingTop: 8 }}>
-                  <strong>{isId ? lastTanya.problemMatch.titleId : lastTanya.problemMatch.titleEn}</strong>
-                  <ul style={{ margin: '6px 0 0 18px', padding: 0 }}>
-                    {(isId ? lastTanya.problemMatch.checksId : lastTanya.problemMatch.checksEn).map((c, idx) => (
-                      <li key={idx}>{c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {lastTanya.featureMatches.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {lastTanya.featureMatches.slice(0, 4).map((fm) => (
+                {editingChord ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <textarea
+                      className="text-input"
+                      style={{ height: 180, borderRadius: 14, padding: 12, fontFamily: 'var(--font-mono)', fontSize: 12 }}
+                      value={chordContent}
+                      onChange={(e) => setChordContent(e.target.value)}
+                    />
                     <button
-                      key={fm.id}
                       type="button"
-                      className="btn-secondary"
-                      style={{ justifyContent: 'space-between', minHeight: 34, fontSize: 12 }}
-                      onClick={() => {
-                        if (fm.id === 'screen.equalizer') setActiveTab('eq');
-                        else if (fm.id === 'screen.stats' || fm.id === 'screen.recap') setActiveTab('you');
-                        else if (fm.id === 'player.poster' || fm.id === 'player.song_tile' || fm.id === 'player.share_video') setActiveTab('studio');
-                        else {
-                          setSettingsSection(fm.page ?? 'general');
-                          setActiveTab('settings');
-                        }
+                      className="btn-primary"
+                      style={{ minHeight: 36 }}
+                      onClick={async () => {
+                        await window.auva.saveChordSheet({
+                          songId: currentSong.id,
+                          keyLabel: chordAnalysis?.keyLabel || 'C',
+                          content: chordContent,
+                          transpose: transposeSteps,
+                          capo: capoFret,
+                          updatedAt: Date.now(),
+                        });
+                        setEditingChord(false);
+                        showToast('Chord tersimpan.');
                       }}
                     >
-                      <span>{isId ? fm.titleId : fm.titleEn}</span>
-                      <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{isId ? fm.pathId : fm.pathEn}</span>
+                      Simpan chord
                     </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+                  </div>
+                ) : (
+                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--ink-muted)', lineHeight: 1.55 }}>
+                    {transposedSheet || 'Tekan "Deteksi ulang" untuk membaca chord dari audio lagu ini.'}
+                  </pre>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {/* 4. VERSI LAIN VIEW (Acoustic / Live / Cover / Remaster) */}
+        {rightPanel === 'versions' && (
+          <>
+            {versionsLoading ? (
+              <p className="state-body">Mencari versi lain (akustik, live, cover)...</p>
+            ) : versions.length === 0 ? (
+              <p className="state-body">Belum ada versi lain ditemukan untuk lagu ini.</p>
+            ) : (
+              <div className="track-list">
+                {versions.map((v) => (
+                  <div
+                    key={v.id}
+                    className="track-row"
+                    style={{ gridTemplateColumns: 'auto 1fr auto', padding: '8px' }}
+                    onClick={() => playSong(v)}
+                  >
+                    <div className="track-thumb-wrap" style={{ width: 40, height: 40 }}>
+                      {v.thumbnailUrl && <img className="track-thumb" src={v.thumbnailUrl} alt="" />}
+                    </div>
+                    <div className="track-info">
+                      <div className="track-title" style={{ fontSize: 13.5 }}>{v.title}</div>
+                      <div className="track-artist" style={{ fontSize: 12 }}>{v.artistNames}</div>
+                    </div>
+                    <span className="track-dur">{v.durationSec != null ? formatTime(v.durationSec) : ''}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </aside>
   );
 }

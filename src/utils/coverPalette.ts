@@ -3,6 +3,8 @@ export interface DynamicPalette {
   accentDarkText: string;
   accentLightText: string;
   glowRgb: string;
+  tintRgb: string;
+  lightTintRgb: string;
 }
 
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
@@ -68,8 +70,8 @@ export async function extractCoverPalette(imageUrl: string): Promise<DynamicPale
         ctx.drawImage(img, 0, 0, 24, 24);
         const { data } = ctx.getImageData(0, 0, 24, 24);
 
-        let bestH = 26;
-        let bestS = 62;
+        let bestH = 200;
+        let bestS = 48;
         let bestScore = -1;
 
         for (let i = 0; i < data.length; i += 4) {
@@ -77,24 +79,29 @@ export async function extractCoverPalette(imageUrl: string): Promise<DynamicPale
           const g = data[i + 1];
           const b = data[i + 2];
           const [h, s, l] = rgbToHsl(r, g, b);
-          if (l < 16 || l > 86 || s < 18) continue;
-          const score = s * (1 - Math.abs(l - 52) / 52);
+          if (l < 14 || l > 88 || s < 14) continue;
+          const score = s * (1 - Math.abs(l - 50) / 52);
           if (score > bestScore) {
             bestScore = score;
             bestH = h;
-            bestS = Math.min(72, Math.max(38, s));
+            bestS = Math.min(72, Math.max(32, s));
           }
         }
 
-        const [mr, mg, mb] = hslToRgb(bestH, bestS, 52);
-        const [dr, dg, db] = hslToRgb(bestH, Math.min(76, bestS), 68);
-        const [lr, lg, lb] = hslToRgb(bestH, Math.min(74, bestS), 37);
+        const [mr, mg, mb] = hslToRgb(bestH, bestS, 54);
+        const [dr, dg, db] = hslToRgb(bestH, Math.min(78, bestS + 8), 72);
+        const [lr, lg, lb] = hslToRgb(bestH, Math.min(74, bestS), 36);
+        // Deep rich cover-tinted glass surface tone (matches ref teal/ocean/warm dark glass)
+        const [tr, tg, tb] = hslToRgb(bestH, Math.min(54, Math.max(24, bestS * 0.72)), 14);
+        const [ltr, ltg, ltb] = hslToRgb(bestH, Math.min(42, bestS * 0.55), 94);
 
         resolve({
           accentHex: toHex(mr, mg, mb),
           accentDarkText: toHex(dr, dg, db),
           accentLightText: toHex(lr, lg, lb),
           glowRgb: `${mr}, ${mg}, ${mb}`,
+          tintRgb: `${tr}, ${tg}, ${tb}`,
+          lightTintRgb: `${ltr}, ${ltg}, ${ltb}`,
         });
       } catch {
         resolve(null);

@@ -24,7 +24,6 @@ export function PlayerBar() {
     settings,
     copy,
     currentSong,
-    chorusMarks,
     isPlaying,
     isLoadingStream,
     streamError,
@@ -45,7 +44,6 @@ export function PlayerBar() {
     playNext,
     playPrev,
     seekTo,
-    jumpToReff,
     setVolumePct,
     toggleMute,
     toggleShuffle,
@@ -55,16 +53,26 @@ export function PlayerBar() {
     miniPlayerOpen,
     toggleMiniPlayer,
     retryStream,
+    openArtist,
+    openSongMenu,
   } = useApp();
 
   const isId = settings.language === 'id';
   const isLiked = currentSong ? likedSet.has(currentSong.id) : false;
   const maxDur = duration > 0 ? duration : currentSong?.durationSec ?? 0;
   const pct = maxDur > 0 ? Math.min(100, (currentTime / maxDur) * 100) : 0;
+  const volPct = muted ? 0 : volume;
+  const isLyricsOpen = rightPanel === 'lyrics' || rightPanel === 'chords' || rightPanel === 'versions';
 
   return (
-    <footer className="floating-player-pill" aria-label="Music Player">
-      {/* Left: Cover + Title + Artist + Heart */}
+    <footer
+      className="floating-player-pill liquid-glass"
+      aria-label="Music Player"
+      onContextMenu={(e) => {
+        if (currentSong) openSongMenu(currentSong, e);
+      }}
+    >
+      {/* Left: Rounded cover + Title + Artist + Heart directly beside title */}
       <div className="player-left">
         <button
           type="button"
@@ -77,15 +85,20 @@ export function PlayerBar() {
           {currentSong?.thumbnailUrl ? (
             <img className="player-cover" src={currentSong.thumbnailUrl} alt="" />
           ) : (
-            <div className="player-cover" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)' }}>
-              <IconNote size={20} />
+            <div className="player-cover player-cover-empty">
+              <IconNote size={18} />
             </div>
           )}
         </button>
 
         <div className="player-meta">
           <div className="player-title">{currentSong ? currentSong.title : copy.player.noTrack}</div>
-          <div className="player-artist">
+          <button
+            type="button"
+            className="player-artist player-artist-btn"
+            onClick={() => currentSong && openArtist({ name: currentSong.artistNames.split(',')[0].trim(), thumbnailUrl: currentSong.thumbnailUrl })}
+            disabled={!currentSong}
+          >
             {isLoadingStream
               ? copy.player.loadingStream
               : streamError
@@ -93,11 +106,11 @@ export function PlayerBar() {
                 : currentSong
                   ? currentSong.artistNames
                   : copy.player.selectTrack}
-          </div>
+          </button>
         </div>
 
         {streamError && currentSong && (
-          <button type="button" className="btn-secondary" style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }} onClick={retryStream}>
+          <button type="button" className="btn-secondary" style={{ minHeight: 26, padding: '0 10px', fontSize: 11.5 }} onClick={retryStream}>
             {copy.player.retry}
           </button>
         )}
@@ -105,7 +118,7 @@ export function PlayerBar() {
         {currentSong && (
           <button
             type="button"
-            className={`icon-btn${isLiked ? ' active' : ''}`}
+            className={`player-icon-btn${isLiked ? ' liked' : ''}`}
             onClick={() => toggleLike(currentSong)}
             title={isLiked ? copy.player.unlike : copy.player.like}
             aria-label={isLiked ? copy.player.unlike : copy.player.like}
@@ -115,20 +128,20 @@ export function PlayerBar() {
         )}
       </div>
 
-      {/* Center: Clean White Transport + Sleek 4px White Progress Bar */}
+      {/* Center: Clean 5 white icons + sleek thumb-less white bar */}
       <div className="player-center">
         <div className="transport-row">
           <button
             type="button"
-            className={`icon-btn${shuffle ? ' active' : ''}`}
+            className={`player-icon-btn${shuffle ? ' is-on' : ''}`}
             onClick={toggleShuffle}
             title={copy.player.shuffle}
             aria-label={copy.player.shuffle}
           >
             <IconShuffle size={15} />
           </button>
-          <button type="button" className="icon-btn" onClick={playPrev} disabled={!currentSong} aria-label="Previous track">
-            <IconPrev size={17} />
+          <button type="button" className="player-icon-btn" onClick={playPrev} disabled={!currentSong} aria-label="Previous track">
+            <IconPrev size={18} />
           </button>
           <button
             type="button"
@@ -137,56 +150,39 @@ export function PlayerBar() {
             disabled={!currentSong || isLoadingStream}
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
-            {isPlaying ? <IconPause size={22} /> : <IconPlay size={22} />}
+            {isPlaying ? <IconPause size={24} /> : <IconPlay size={24} />}
           </button>
-          <button type="button" className="icon-btn" onClick={playNext} disabled={!currentSong} aria-label="Next track">
-            <IconNext size={17} />
+          <button type="button" className="player-icon-btn" onClick={playNext} disabled={!currentSong} aria-label="Next track">
+            <IconNext size={18} />
           </button>
           <button
             type="button"
-            className={`icon-btn${repeat !== 'off' ? ' active' : ''}`}
+            className={`player-icon-btn${repeat !== 'off' ? ' is-on' : ''}`}
             onClick={cycleRepeat}
             title={`${copy.player.repeat}: ${repeat}`}
             aria-label={`${copy.player.repeat}: ${repeat}`}
           >
             <IconRepeat size={15} one={repeat === 'one'} />
           </button>
-          {settings.chorusMarks && chorusMarks.length > 0 && maxDur > 0 && (
-            <button type="button" className="reff-pill-btn" onClick={jumpToReff} title={isId ? 'Ke Reff' : 'Jump to Chorus'}>
-              Reff
-            </button>
-          )}
         </div>
 
         <div className="seek-row">
           <span className="time-code">{formatTime(currentTime)}</span>
-          <div className="seek-track-wrap">
+          <div className="bar-slider-wrap">
+            <div className="bar-slider-track">
+              <div className="bar-slider-fill" style={{ width: `${pct}%` }} />
+            </div>
             <input
               type="range"
-              className="seek-range"
+              className="bar-slider-input"
               min={0}
               max={maxDur || 100}
               step={0.5}
               value={Math.min(currentTime, maxDur || 100)}
               disabled={!currentSong || maxDur <= 0}
               onChange={(e) => seekTo(parseFloat(e.target.value))}
-              style={{
-                background: `linear-gradient(90deg, #ffffff ${pct}%, rgba(255,255,255,0.22) ${pct}%)`,
-              }}
               aria-label="Playback progress"
             />
-            {settings.chorusMarks &&
-              maxDur > 0 &&
-              chorusMarks.map((ratio, idx) => (
-                <button
-                  key={idx}
-                  type="button"
-                  className="chorus-dot"
-                  style={{ left: `${ratio * 100}%` }}
-                  onClick={() => seekTo(ratio * maxDur)}
-                  title={`Reff #${idx + 1}`}
-                />
-              ))}
           </div>
           <span className="time-code" style={{ textAlign: 'right' }}>
             {formatTime(maxDur)}
@@ -194,12 +190,12 @@ export function PlayerBar() {
         </div>
       </div>
 
-      {/* Right: Lirik, Antrean, Suara, Volume Slider, Pemutar Mini, Dynamic Island, Mode Panggung */}
+      {/* Right: Lirik, Antrean, Suara, Volume bar, Pemutar Mini, Dynamic Island, Mode Panggung */}
       <div className="player-right">
         <button
           type="button"
-          className={`icon-btn${rightPanel === 'lyrics' || rightPanel === 'chords' || rightPanel === 'versions' ? ' active' : ''}`}
-          onClick={() => setRightPanel(rightPanel === 'lyrics' ? 'closed' : 'lyrics')}
+          className={`player-icon-btn${isLyricsOpen ? ' is-pill-on' : ''}`}
+          onClick={() => setRightPanel(isLyricsOpen ? 'closed' : 'lyrics')}
           title={`${copy.player.lyrics} (L)`}
           aria-label={copy.player.lyrics}
         >
@@ -207,7 +203,7 @@ export function PlayerBar() {
         </button>
         <button
           type="button"
-          className={`icon-btn${rightPanel === 'queue' ? ' active' : ''}`}
+          className={`player-icon-btn${rightPanel === 'queue' ? ' is-pill-on' : ''}`}
           onClick={() => setRightPanel(rightPanel === 'queue' ? 'closed' : 'queue')}
           title={`${copy.player.queue} (Q)`}
           aria-label={copy.player.queue}
@@ -216,46 +212,52 @@ export function PlayerBar() {
         </button>
         <button
           type="button"
-          className={`icon-btn${activeTab === 'eq' ? ' active' : ''}`}
+          className={`player-icon-btn${activeTab === 'eq' ? ' is-pill-on' : ''}`}
           onClick={() => setActiveTab(activeTab === 'eq' ? 'home' : 'eq')}
-          title={isId ? 'Suara & Efek' : 'Sound & FX'}
+          title={isId ? 'Suara' : 'Sound'}
           aria-label={isId ? 'Suara' : 'Sound'}
         >
           <IconWave size={16} />
         </button>
+
+        <div className="volume-wrap">
+          <button
+            type="button"
+            className="player-icon-btn"
+            onClick={toggleMute}
+            title={muted ? (isId ? 'Nyalakan suara' : 'Unmute') : (isId ? 'Bisukan' : 'Mute')}
+            aria-label="Toggle mute"
+          >
+            <IconVolume size={16} muted={muted || volume === 0} />
+          </button>
+          <div className="bar-slider-wrap volume-bar-wrap">
+            <div className="bar-slider-track">
+              <div className="bar-slider-fill" style={{ width: `${volPct}%` }} />
+            </div>
+            <input
+              type="range"
+              className="bar-slider-input"
+              min={0}
+              max={100}
+              value={volPct}
+              onChange={(e) => setVolumePct(Number(e.target.value))}
+              aria-label="Volume"
+            />
+          </div>
+        </div>
+
         <button
           type="button"
-          className="icon-btn"
-          onClick={toggleMute}
-          title={muted ? 'Unmute (M)' : 'Mute (M)'}
-          aria-label={muted ? 'Unmute' : 'Mute'}
-        >
-          <IconVolume size={16} muted={muted || volume === 0} />
-        </button>
-        <input
-          type="range"
-          className="vol-range"
-          min={0}
-          max={100}
-          value={muted ? 0 : volume}
-          onChange={(e) => setVolumePct(parseInt(e.target.value, 10))}
-          style={{
-            background: `linear-gradient(90deg, #ffffff ${muted ? 0 : volume}%, rgba(255,255,255,0.22) ${muted ? 0 : volume}%)`,
-          }}
-          aria-label="Volume"
-        />
-        <button
-          type="button"
-          className={`icon-btn${miniPlayerOpen ? ' active' : ''}`}
+          className={`player-icon-btn${miniPlayerOpen ? ' is-pill-on' : ''}`}
           onClick={toggleMiniPlayer}
-          title={isId ? 'Pemutar Mini (Ctrl+Alt+M)' : 'Floating Mini Player'}
-          aria-label={isId ? 'Pemutar Mini' : 'Mini Player'}
+          title={isId ? 'Pemutar mini' : 'Mini player'}
+          aria-label={isId ? 'Pemutar mini' : 'Mini player'}
         >
           <IconMini size={16} />
         </button>
         <button
           type="button"
-          className={`icon-btn${islandOpen ? ' active' : ''}`}
+          className={`player-icon-btn${islandOpen ? ' is-pill-on' : ''}`}
           onClick={toggleDesktopIsland}
           title="Dynamic Island (Ctrl+Alt+I)"
           aria-label="Dynamic Island"
@@ -264,7 +266,7 @@ export function PlayerBar() {
         </button>
         <button
           type="button"
-          className="icon-btn"
+          className="player-icon-btn"
           onClick={() => currentSong && setOverlay('stage')}
           disabled={!currentSong}
           title={isId ? 'Mode Panggung (P)' : 'Stage Mode (P)'}

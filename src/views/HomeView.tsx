@@ -16,7 +16,6 @@ import {
   IconShuffle,
 } from '../components/Icons';
 import { TrackRow } from '../components/TrackRow';
-import { formatTime } from '../utils/format';
 
 function shelfToSong(item: ShelfItem): Song {
   return {
@@ -37,23 +36,27 @@ function shelfToSong(item: ShelfItem): Song {
 }
 
 const DEFAULT_SHELF_ORDER = [
-  'quick_picks',
-  'mood_mixes',
-  'stations',
-  'charts',
-  'most_played',
-  'pinned',
-  'local',
+  'saran_kamu',
+  'racikan_pendengar',
+  'mix_lagu',
+  'rilis_baru',
+  'hits_masa',
+  'hujan_perasaan',
+  'trending_komunitas',
+  'paling_sering',
+  'disematkan',
 ];
 
-const SHELF_LABELS: Record<string, { id: string; en: string }> = {
-  quick_picks: { id: 'Mix lagu', en: 'Quick Mix' },
-  mood_mixes: { id: 'Racikan suasana', en: 'Mood Mixes' },
-  stations: { id: 'Stasiun instan', en: 'Instant Stations' },
-  charts: { id: 'Hits & Playlist', en: 'Charts & Playlists' },
-  most_played: { id: 'Paling sering', en: 'Most Played' },
-  pinned: { id: 'Disematkan', en: 'Pinned' },
-  local: { id: 'Musik lokal', en: 'Local Music' },
+const SHELF_META: Record<string, { id: string; en: string }> = {
+  saran_kamu: { id: 'Saran kamu', en: 'For you' },
+  racikan_pendengar: { id: 'Racikan pendengar', en: 'Listener mixes' },
+  mix_lagu: { id: 'Mix lagu', en: 'Song mixes' },
+  rilis_baru: { id: 'Rilis baru', en: 'New releases' },
+  hits_masa: { id: 'Hits Sepanjang Masa', en: 'All-time hits' },
+  hujan_perasaan: { id: 'Hujan + Perasaan', en: 'Rain + Moods' },
+  trending_komunitas: { id: 'Playlist trending komunitas', en: 'Community trending' },
+  paling_sering: { id: 'Paling sering', en: 'Most played' },
+  disematkan: { id: 'Disematkan', en: 'Pinned' },
 };
 
 const MOOD_MIXES: Array<{
@@ -64,12 +67,12 @@ const MOOD_MIXES: Array<{
   subEn: string;
   tone: string;
 }> = [
-  { id: 'sad', titleId: 'Hujan + Perasaan', titleEn: 'Melancholy', subId: 'Ballad lembut & tenang', subEn: 'Soft ballads & calm', tone: '#3b6ea5' },
-  { id: 'calm', titleId: 'Santai & Akustik', titleEn: 'Calm Acoustic', subId: 'Gitar akustik & indie senja', subEn: 'Acoustic & mellow indie', tone: '#55966a' },
-  { id: 'focus', titleId: 'Fokus & Lo-fi', titleEn: 'Deep Focus', subId: 'Instrumental tenang & lo-fi', subEn: 'Steady lo-fi & piano', tone: '#7a63a8' },
-  { id: 'night', titleId: 'Tengah Malam', titleEn: 'Late Night', subId: 'R&B hangat & ritme pelan', subEn: 'Warm midnight groove', tone: '#b07d56' },
-  { id: 'energetic', titleId: 'Semangat', titleEn: 'Upbeat Pop', subId: 'Pop cerah & tempo naik', subEn: 'Bright upbeat pop', tone: '#d97736' },
-  { id: 'nostalgia', titleId: 'Hits Sepanjang Masa', titleEn: '2000s Classics', subId: 'Band & pop klasik pilihan', subEn: 'Classic hits & bands', tone: '#c49a3d' },
+  { id: 'sad', titleId: 'Hujan + Perasaan', titleEn: 'Melancholy', subId: 'Ballad lembut & tenang', subEn: 'Soft ballads & calm', tone: '#2d4e73' },
+  { id: 'calm', titleId: 'Lagu tenang', titleEn: 'Calm Acoustic', subId: 'Gitar akustik & indie senja', subEn: 'Acoustic & mellow indie', tone: '#2d5c4e' },
+  { id: 'focus', titleId: 'Fokus & Lo-fi', titleEn: 'Deep Focus', subId: 'Instrumental tenang & lo-fi', subEn: 'Steady lo-fi & piano', tone: '#4c3e70' },
+  { id: 'night', titleId: 'Tengah Malam', titleEn: 'Late Night', subId: 'R&B hangat & ritme pelan', subEn: 'Warm midnight groove', tone: '#63432c' },
+  { id: 'energetic', titleId: 'Semangat Pagi', titleEn: 'Upbeat Pop', subId: 'Pop cerah & tempo naik', subEn: 'Bright upbeat pop', tone: '#8c4422' },
+  { id: 'nostalgia', titleId: 'Hits Sepanjang Masa', titleEn: '2000s Classics', subId: 'Band & pop klasik pilihan', subEn: 'Classic hits & bands', tone: '#785c22' },
 ];
 
 interface SpineCardItem {
@@ -77,6 +80,7 @@ interface SpineCardItem {
   title: string;
   subtitle: string;
   thumbnailUrl: string | null;
+  collageUrls?: string[];
   accentBg?: string;
   onPlay: () => void;
 }
@@ -85,7 +89,6 @@ export function HomeView() {
   const {
     settings,
     updateSettings,
-    copy,
     homeFeed,
     homeLoading,
     refreshHome,
@@ -104,20 +107,20 @@ export function HomeView() {
     setActiveTab,
     downloadSong,
     showToast,
+    refreshLibrary,
   } = useApp();
 
   const isId = settings.language === 'id';
-  const [activeShelfKey, setActiveShelfKey] = useState<string>('quick_picks');
+  const [activeShelfKey, setActiveShelfKey] = useState<string>('mix_lagu');
   const [expandedCardIdx, setExpandedCardIdx] = useState<number>(2);
+  const [hideRecapWidget, setHideRecapWidget] = useState(false);
   const [showAllShelvesModal, setShowAllShelvesModal] = useState(false);
   const [collectionSearch, setCollectionSearch] = useState('');
-
   const [collectionView, setCollectionView] = useState<{
     title: string;
     subtitle: string;
     thumbnailUrl: string | null;
     songs: Song[];
-    playlists?: ShelfItem[];
   } | null>(null);
   const [loadingCol, setLoadingCol] = useState(false);
 
@@ -132,9 +135,6 @@ export function HomeView() {
     ? `${dayNamesId[now.getDay()]} ${partOfDayId}, ${timeStamp}`
     : `${dayNamesEn[now.getDay()]} ${partOfDayEn}, ${timeStamp}`;
 
-  const greetingLine1 = isId ? 'Selamat' : 'Good';
-  const greetingLine2 = isId ? partOfDayId : partOfDayEn;
-
   const shelfOrder = settings.homeShelfOrder?.length ? settings.homeShelfOrder : DEFAULT_SHELF_ORDER;
   const hiddenShelves = new Set(settings.hiddenHomeShelves ?? []);
 
@@ -142,6 +142,16 @@ export function HomeView() {
   const quickSongs = quickSection ? quickSection.items.filter((i) => i.kind === 'song').map(shelfToSong) : [];
   const otherSections = (homeFeed?.sections ?? []).filter((s) => s !== quickSection);
   const heroPool = quickSongs.length > 0 ? quickSongs : likedSongs.length > 0 ? likedSongs : localSongs;
+
+  // Pool of real cover art URLs for 2x2 collages & 3-card fanned widgets
+  const artPool = useMemo(() => {
+    const urls = new Set<string>();
+    if (currentSong?.thumbnailUrl) urls.add(currentSong.thumbnailUrl);
+    for (const s of heroPool) if (s.thumbnailUrl) urls.add(s.thumbnailUrl);
+    for (const sec of otherSections) for (const it of sec.items) if (it.thumbnailUrl) urls.add(it.thumbnailUrl);
+    for (const s of likedSongs) if (s.thumbnailUrl) urls.add(s.thumbnailUrl);
+    return Array.from(urls);
+  }, [currentSong?.thumbnailUrl, heroPool, otherSections, likedSongs]);
 
   const heroArtistsSummary = useMemo(() => {
     const names = Array.from(new Set(heroPool.map((s) => s.artistNames.split(/[,&]/)[0].trim()).filter(Boolean)));
@@ -175,16 +185,20 @@ export function HomeView() {
     }
   };
 
-  // Build available shelf tabs matching ref_01_beranda.png horizontal shelf switcher
+  // Build 7 rich horizontal shelf tabs matching ref_01_beranda.png
   const shelfTabs = useMemo(() => {
     const tabs: Array<{ key: string; label: string; cards: SpineCardItem[] }> = [];
+    const pick4 = (offset: number) =>
+      artPool.length >= 4
+        ? [0, 1, 2, 3].map((i) => artPool[(offset + i) % artPool.length])
+        : undefined;
 
-    if (!hiddenShelves.has('quick_picks') && quickSongs.length > 0) {
+    if (!hiddenShelves.has('saran_kamu') && heroPool.length > 0) {
       tabs.push({
-        key: 'quick_picks',
-        label: isId ? 'Mix lagu' : 'Quick Mix',
-        cards: quickSongs.slice(0, 14).map((s) => ({
-          id: s.id,
+        key: 'saran_kamu',
+        label: isId ? 'Saran kamu' : 'For you',
+        cards: heroPool.slice(0, 12).map((s) => ({
+          id: `saran-${s.id}`,
           title: s.title,
           subtitle: s.artistNames,
           thumbnailUrl: s.thumbnailUrl,
@@ -193,45 +207,82 @@ export function HomeView() {
       });
     }
 
-    if (!hiddenShelves.has('mood_mixes')) {
+    if (!hiddenShelves.has('racikan_pendengar')) {
+      const stations: Array<{ id: string; title: string; sub: string; mood: MoodMixPreset }> = [
+        { id: 'akrab', title: isId ? 'Stasiun Akrab' : 'Familiar Mix', sub: isId ? 'Lagu yang sering kamu putar' : 'Songs you love', mood: 'calm' },
+        { id: 'campur', title: isId ? 'Stasiun Campur' : 'Discovery Mix', sub: isId ? 'Lagu favorit dan lagu baru' : 'Favorites + new finds', mood: 'energetic' },
+        { id: 'baru', title: isId ? 'Stasiun Baru' : 'Fresh Mix', sub: isId ? 'Lagu yang belum kamu putar' : 'Brand new tracks', mood: 'focus' },
+        ...MOOD_MIXES.map((m) => ({ id: m.id, title: isId ? m.titleId : m.titleEn, sub: isId ? m.subId : m.subEn, mood: m.id })),
+      ];
       tabs.push({
-        key: 'mood_mixes',
-        label: isId ? 'Hujan + Perasaan' : 'Mood Mixes',
+        key: 'racikan_pendengar',
+        label: isId ? 'Racikan pendengar' : 'Listener mixes',
+        cards: stations.map((st, i) => ({
+          id: `st-${st.id}`,
+          title: st.title,
+          subtitle: st.sub,
+          thumbnailUrl: artPool[i % Math.max(1, artPool.length)] || null,
+          collageUrls: pick4(i * 2),
+          onPlay: () => playMoodMix(st.mood, undefined, false, st.title),
+        })),
+      });
+    }
+
+    if (!hiddenShelves.has('mix_lagu') && quickSongs.length > 0) {
+      tabs.push({
+        key: 'mix_lagu',
+        label: isId ? 'Mix lagu' : 'Song mixes',
+        cards: quickSongs.slice(0, 14).map((s, idx) => ({
+          id: `mix-${s.id}`,
+          title: s.title,
+          subtitle: s.artistNames,
+          thumbnailUrl: s.thumbnailUrl,
+          collageUrls: idx % 3 === 2 ? pick4(idx) : undefined,
+          onPlay: () => playSongWithRadio(s),
+        })),
+      });
+    }
+
+    // Add real YouTube Music feed sections (Rilis baru, Hits Sepanjang Masa, Trending, etc.)
+    for (const sec of otherSections.slice(0, 4)) {
+      if (sec.items.length > 0) {
+        tabs.push({
+          key: `sec_${sec.id}`,
+          label: sec.title,
+          cards: sec.items.slice(0, 14).map((it, idx) => ({
+            id: `${sec.id}-${it.id}`,
+            title: it.title,
+            subtitle: it.subtitle,
+            thumbnailUrl: it.thumbnailUrl,
+            collageUrls: it.kind === 'playlist' ? pick4(idx + 1) : undefined,
+            onPlay: () => openCollection(it),
+          })),
+        });
+      }
+    }
+
+    if (!hiddenShelves.has('hujan_perasaan')) {
+      tabs.push({
+        key: 'hujan_perasaan',
+        label: isId ? 'Hujan + Perasaan' : 'Rain + Moods',
         cards: MOOD_MIXES.map((m, idx) => ({
-          id: m.id,
+          id: `mood-${m.id}`,
           title: isId ? m.titleId : m.titleEn,
           subtitle: isId ? m.subId : m.subEn,
-          thumbnailUrl: heroPool[idx]?.thumbnailUrl || null,
+          thumbnailUrl: artPool[idx % Math.max(1, artPool.length)] || null,
+          collageUrls: pick4(idx + 3),
           accentBg: m.tone,
           onPlay: () => playMoodMix(m.id),
         })),
       });
     }
 
-    if (!hiddenShelves.has('charts')) {
-      for (const sec of otherSections.slice(0, 4)) {
-        if (sec.items.length > 0) {
-          tabs.push({
-            key: `sec_${sec.id}`,
-            label: sec.title,
-            cards: sec.items.slice(0, 14).map((it) => ({
-              id: it.id,
-              title: it.title,
-              subtitle: it.subtitle,
-              thumbnailUrl: it.thumbnailUrl,
-              onPlay: () => openCollection(it),
-            })),
-          });
-        }
-      }
-    }
-
-    if (!hiddenShelves.has('most_played') && stats && stats.topSongs.length > 0) {
+    if (!hiddenShelves.has('paling_sering') && stats && stats.topSongs.length > 0) {
       tabs.push({
-        key: 'most_played',
-        label: isId ? 'Paling sering' : 'Most Played',
+        key: 'paling_sering',
+        label: isId ? 'Paling sering' : 'Most played',
         cards: stats.topSongs.slice(0, 12).map((t) => ({
-          id: t.song.id,
+          id: `top-${t.song.id}`,
           title: t.song.title,
           subtitle: `${t.song.artistNames} · ${t.plays}x`,
           thumbnailUrl: t.song.thumbnailUrl,
@@ -240,15 +291,16 @@ export function HomeView() {
       });
     }
 
-    if (!hiddenShelves.has('pinned') && playlists.length > 0) {
+    if (!hiddenShelves.has('disematkan') && playlists.length > 0) {
       tabs.push({
-        key: 'pinned',
-        label: isId ? 'Playlist kamu' : 'Your Playlists',
-        cards: playlists.slice(0, 12).map((pl) => ({
+        key: 'disematkan',
+        label: isId ? 'Playlist kamu' : 'Your playlists',
+        cards: playlists.slice(0, 12).map((pl, idx) => ({
           id: pl.id,
           title: pl.title,
           subtitle: `${pl.songCount} ${isId ? 'lagu' : 'songs'}`,
-          thumbnailUrl: pl.thumbnailUrl || heroPool[0]?.thumbnailUrl || null,
+          thumbnailUrl: pl.thumbnailUrl || artPool[idx % Math.max(1, artPool.length)] || null,
+          collageUrls: !pl.thumbnailUrl ? pick4(idx) : undefined,
           onPlay: async () => {
             const songs = await window.auva.getPlaylistSongs(pl.id);
             setCollectionView({
@@ -262,62 +314,35 @@ export function HomeView() {
       });
     }
 
-    if (!hiddenShelves.has('local') && localSongs.length > 0) {
-      tabs.push({
-        key: 'local',
-        label: isId ? 'Musik lokal' : 'Local Music',
-        cards: localSongs.slice(0, 12).map((s) => ({
-          id: s.id,
-          title: s.title,
-          subtitle: s.artistNames,
-          thumbnailUrl: s.thumbnailUrl,
-          onPlay: () => playSong(s, localSongs),
-        })),
-      });
-    }
-
     return tabs;
-  }, [hiddenShelves, quickSongs, otherSections, stats, playlists, localSongs, heroPool, isId]);
+  }, [heroPool, quickSongs, otherSections, stats, playlists, artPool, hiddenShelves, isId]);
 
-  const currentTabObj = shelfTabs.find((t) => t.key === activeShelfKey) || shelfTabs[0] || null;
-  const activeCards = currentTabObj?.cards ?? [];
-  const safeExpandedIdx = Math.min(Math.max(0, expandedCardIdx), Math.max(0, activeCards.length - 1));
+  const activeShelf = shelfTabs.find((t) => t.key === activeShelfKey) ?? shelfTabs[0] ?? null;
+  const activeCards = activeShelf?.cards ?? [];
+  const safeExpandedIdx = Math.min(expandedCardIdx, Math.max(0, activeCards.length - 1));
 
-  // Stacked mini covers for the Kilas Balik floating pill
-  const miniCovers = useMemo(() => {
-    const urls: string[] = [];
-    for (const s of [...(stats?.topSongs.map((t) => t.song) ?? []), ...heroPool]) {
-      if (s.thumbnailUrl && !urls.includes(s.thumbnailUrl)) urls.push(s.thumbnailUrl);
-      if (urls.length >= 3) break;
-    }
-    return urls;
-  }, [stats?.topSongs, heroPool]);
-
-  const totalMinutes = Math.round((stats?.totalPlayedMs ?? 0) / 60000);
-  const resumeSong = currentSong || stats?.recentHistory?.[0]?.song || heroPool[0] || null;
-
-  // FULL-BLEED PLAYLIST / COLLECTION DETAIL VIEW (matches ref_ui_full_01.png!)
+  // INLINE PLAYLIST / COLLECTION DETAIL VIEW (exact ref_ui_full_01.png)
   if (collectionView) {
-    const filtered = collectionSearch.trim()
-      ? collectionView.songs.filter((s) =>
-          `${s.title} ${s.artistNames} ${s.albumTitle || ''}`.toLowerCase().includes(collectionSearch.trim().toLowerCase())
-        )
+    const q = collectionSearch.trim().toLowerCase();
+    const filtered = q
+      ? collectionView.songs.filter((s) => `${s.title} ${s.artistNames} ${s.albumTitle || ''}`.toLowerCase().includes(q))
       : collectionView.songs;
 
     return (
-      <div className="stage-inner" style={{ paddingTop: 6 }}>
+      <div className="page-stack">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <button type="button" className="glass-back-pill" style={{ alignSelf: 'flex-start' }} onClick={() => setCollectionView(null)}>
+          <button type="button" className="glass-back-pill liquid-glass" style={{ alignSelf: 'flex-start' }} onClick={() => setCollectionView(null)}>
             &lsaquo; {isId ? 'Beranda' : 'Home'}
           </button>
+
           <span style={{ color: 'var(--accent-coral)', fontWeight: 700, fontSize: 13.5, marginTop: 8 }}>Playlist</span>
-          <h1 className="home-greeting-massive" style={{ fontSize: 'clamp(46px, 5.5vw, 68px)' }}>{collectionView.title}</h1>
+          <h1 className="display-title" style={{ fontSize: 'clamp(46px, 5.4vw, 68px)' }}>{collectionView.title}</h1>
           <div style={{ color: 'var(--ink-muted)', fontSize: 14 }}>
             {collectionView.songs.length} {isId ? 'lagu' : 'songs'}
           </div>
 
-          <div className="home-hero-actions" style={{ marginTop: 10, justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div className="home-hero-actions" style={{ justifyContent: 'space-between', marginTop: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <button
                 type="button"
                 className="btn-primary"
@@ -328,47 +353,44 @@ export function HomeView() {
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
+                className="btn-circle-glass"
                 onClick={() => {
                   toggleShuffle();
                   if (filtered[0]) playSong(filtered[0], filtered);
                 }}
-                title="Shuffle"
+                title="Acak"
               >
-                <IconShuffle size={18} />
+                <IconShuffle size={17} />
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
-                onClick={() => {
-                  filtered.slice(0, 15).forEach((s) => addToQueue(s));
-                }}
-                title={isId ? 'Tambahkan ke antrean' : 'Add to queue'}
+                className="btn-circle-glass"
+                onClick={() => filtered.slice(0, 20).forEach((s) => addToQueue(s))}
+                title="Tambah ke antrean"
               >
-                <IconQueue size={18} />
+                <IconQueue size={17} />
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
-                onClick={() => {
-                  if (filtered[0]) downloadSong(filtered[0]);
-                }}
-                title={isId ? 'Unduh' : 'Download'}
+                className="btn-circle-glass"
+                onClick={() => filtered[0] && downloadSong(filtered[0])}
+                title="Unduh"
               >
-                <IconDownload size={18} />
+                <IconDownload size={17} />
               </button>
               <button
                 type="button"
-                className="circle-glass-btn"
+                className="btn-circle-glass"
                 onClick={async () => {
                   await window.auva.createPlaylist(collectionView.title, collectionView.songs);
-                  showToast(isId ? `Disimpan ke Pustaka: ${collectionView.title}` : `Saved to Library`);
+                  await refreshLibrary();
+                  showToast(isId ? 'Tersimpan di Pustaka.' : 'Saved to Library.');
                 }}
-                title={isId ? 'Simpan ke Pustaka' : 'Save to Library'}
+                title="Simpan ke Pustaka"
               >
-                <IconHeart size={18} />
+                <IconHeart size={17} />
               </button>
-              <button type="button" className="circle-glass-btn" onClick={() => setActiveTab('library')} title="Pustaka">
+              <button type="button" className="btn-circle-glass" title="Sematkan">
                 <IconPin size={17} />
               </button>
             </div>
@@ -380,70 +402,60 @@ export function HomeView() {
                 className="search-input"
                 value={collectionSearch}
                 onChange={(e) => setCollectionSearch(e.target.value)}
-                placeholder={isId ? 'Cari di daftar ini' : 'Search in this list'}
+                placeholder={isId ? 'Cari di daftar ini' : 'Filter this list'}
               />
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 10 }}>
+        <div className="track-list">
           {filtered.map((s, idx) => (
-            <div key={`${s.id}_${idx}`} style={{ display: 'grid', gridTemplateColumns: '32px 1fr', alignItems: 'center', gap: 8 }}>
-              <span
-                style={{
-                  textAlign: 'center',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  color: currentSong?.id === s.id ? 'var(--accent-coral)' : 'var(--ink-muted)',
-                }}
-              >
-                {idx + 1}
-              </span>
-              <TrackRow
-                song={s}
-                queueContext={filtered}
-                trailingExtra={
-                  s.albumTitle ? (
-                    <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginRight: 28, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {s.albumTitle}
-                    </span>
-                  ) : null
-                }
-              />
-            </div>
+            <TrackRow key={`${s.id}-${idx}`} song={s} index={idx} queueContext={filtered} midText={s.albumTitle || collectionView.title} />
           ))}
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="stage-inner">
-      {homeFeed?.offlineFallback && (
-        <div className="banner-warn">
-          <span>{copy.home.offlineBanner}</span>
-          <button type="button" className="btn-secondary" style={{ minHeight: 32 }} onClick={refreshHome}>
-            {copy.player.retry}
-          </button>
-        </div>
-      )}
+  const totalListenedMin = Math.round((stats?.totalPlayedMs || 0) / 60000);
+  const unfinishedSong = currentSong || stats?.recentHistory?.[0]?.song || heroPool[0] || null;
+  const fanCoversA = artPool.slice(0, 3);
+  const fanCoversB = [unfinishedSong?.thumbnailUrl, ...artPool.filter((u) => u !== unfinishedSong?.thumbnailUrl)].filter(Boolean).slice(0, 3) as string[];
 
-      {/* TOP HERO SECTION (exact ref_01_beranda.png layout) */}
-      <section className="home-hero-grid" aria-label="Beranda Hero">
-        <div>
-          <div className="home-kicker-row">
-            <span className="home-kicker-blue">{isId ? 'Lagu jam segini' : 'For this hour'}</span>
-            <span className="home-kicker-time">{kickerTime}</span>
+  const moveShelfOrder = (key: string, dir: -1 | 1) => {
+    const idx = shelfOrder.indexOf(key);
+    if (idx < 0) return;
+    const next = [...shelfOrder];
+    const swap = idx + dir;
+    if (swap < 0 || swap >= next.length) return;
+    [next[idx], next[swap]] = [next[swap], next[idx]];
+    updateSettings({ homeShelfOrder: next });
+  };
+
+  const toggleHideShelf = (key: string) => {
+    const next = new Set(hiddenShelves);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    updateSettings({ hiddenHomeShelves: Array.from(next) });
+  };
+
+  return (
+    <div className="page-stack">
+      {/* HERO: MASSIVE 2-LINE GREETING LEFT + LAYERED LIQUID GLASS WIDGETS RIGHT (ref_01_beranda.png!) */}
+      <section className="home-hero-grid">
+        <div className="home-greeting-col">
+          <div className="home-greeting-meta">
+            <span className="home-greeting-accent">{isId ? 'Lagu jam segini' : 'Music for right now'}</span>
+            <span className="home-greeting-date">{kickerTime}</span>
           </div>
 
-          <h1 className="home-greeting-massive">
-            {greetingLine1}
+          <h1 className="hero-greeting-title">
+            {isId ? 'Selamat' : 'Good'}
             <br />
-            {greetingLine2}
+            {isId ? partOfDayId : partOfDayEn}
           </h1>
 
-          <p className="home-hero-summary">{heroArtistsSummary}</p>
+          <p className="home-greeting-artists">{heroArtistsSummary}</p>
 
           <div className="home-hero-actions">
             <button
@@ -456,287 +468,279 @@ export function HomeView() {
             </button>
             <button
               type="button"
-              className="circle-glass-btn"
+              className="btn-circle-glass"
               disabled={heroPool.length === 0}
               onClick={() => {
                 toggleShuffle();
-                if (heroPool[0]) playSong(heroPool[0], heroPool);
+                const pick = heroPool[Math.floor(Math.random() * heroPool.length)];
+                if (pick) playSong(pick, heroPool);
               }}
-              title="Shuffle"
+              title={isId ? 'Acak' : 'Shuffle'}
             >
-              <IconShuffle size={18} />
+              <IconShuffle size={17} />
             </button>
             <button
               type="button"
-              className="circle-glass-btn"
+              className="btn-circle-glass"
               disabled={heroPool.length === 0}
               onClick={() => {
                 heroPool.slice(0, 12).forEach((s) => addToQueue(s));
+                showToast(isId ? 'Ditambahkan ke antrean.' : 'Added to queue.');
               }}
-              title={isId ? 'Tambahkan ke antrean' : 'Add to queue'}
+              title={isId ? 'Putar nanti' : 'Add to queue'}
             >
-              <IconQueue size={18} />
+              <IconQueue size={17} />
             </button>
             <button
               type="button"
-              className="circle-glass-btn"
-              onClick={() => setActiveTab('library')}
-              title={isId ? 'Simpan ke playlist' : 'Save to playlist'}
+              className="btn-circle-glass"
+              onClick={async () => {
+                if (heroPool.length === 0) return;
+                await window.auva.createPlaylist(`Lagu ${partOfDayId} ini`, heroPool.slice(0, 20));
+                await refreshLibrary();
+                showToast(isId ? 'Disimpan sebagai playlist.' : 'Saved as playlist.');
+              }}
+              title={isId ? 'Simpan sebagai playlist' : 'Save as playlist'}
             >
-              <IconPlus size={19} />
+              <IconPlus size={18} />
             </button>
           </div>
         </div>
 
-        {/* Right Floating Liquid Glass Widgets (Kilas Balik + Belum Selesai) */}
-        <div className="home-right-widgets">
-          <button type="button" className="glass-widget-pill" onClick={() => setActiveTab('you')}>
-            <div className="stacked-mini-covers">
-              {miniCovers.length > 0 ? (
-                miniCovers.map((u, i) => <img key={i} src={u} alt="" />)
-              ) : (
-                <div style={{ width: 58, height: 58, borderRadius: 12, background: 'rgba(255,255,255,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <IconNote size={22} />
-                </div>
-              )}
-            </div>
-            <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                {isId ? 'Kilas balik' : 'Look back'}
-              </div>
-              <div style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>
-                {new Date().getFullYear()}
-              </div>
-              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
-                {totalMinutes} {isId ? 'menit didengar' : 'minutes listened'}
-              </div>
-            </div>
-          </button>
-
-          {resumeSong && (
-            <div className="glass-widget-pill" style={{ justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0, flex: 1 }}>
-                {resumeSong.thumbnailUrl ? (
-                  <img src={resumeSong.thumbnailUrl} alt="" style={{ width: 58, height: 58, borderRadius: 14, objectFit: 'cover', flexShrink: 0 }} />
+        {/* Right Floating Translucent Liquid Glass Widgets with 3-cover fan */}
+        <div className="home-widgets-col">
+          {!hideRecapWidget && (
+            <div className="glass-widget-card liquid-glass" role="button" tabIndex={0} onClick={() => setActiveTab('recap')}>
+              <div className="widget-cover-fan">
+                {fanCoversA.length > 0 ? (
+                  fanCoversA.map((u, i) => <img key={i} src={u} alt="" />)
                 ) : (
-                  <div style={{ width: 58, height: 58, borderRadius: 14, background: 'rgba(255,255,255,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ width: 56, height: 56, borderRadius: 12, background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <IconNote size={22} />
                   </div>
                 )}
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
-                    {isId ? 'Belum selesai' : 'Continue listening'}
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: 16, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {resumeSong.title}
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    {queue.length > 0
-                      ? isId
-                        ? `Lagu ${Math.max(1, queueIndex + 1)} dari ${queue.length}`
-                        : `Track ${Math.max(1, queueIndex + 1)} of ${queue.length}`
-                      : resumeSong.artistNames}
-                  </div>
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'rgba(239,241,245,0.72)' }}>{isId ? 'Kilas balik' : 'Recap'}</div>
+                <div style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800, lineHeight: 1.1 }}>
+                  {now.getFullYear()}
+                </div>
+                <div style={{ fontSize: 12.5, color: 'rgba(239,241,245,0.74)' }}>
+                  {totalListenedMin} {isId ? 'menit didengar' : 'min listened'}
                 </div>
               </div>
               <button
                 type="button"
-                className="circle-white-play"
-                onClick={() => playSongWithRadio(resumeSong)}
-                aria-label={isId ? 'Lanjutkan putar' : 'Resume playback'}
+                className="icon-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHideRecapWidget(true);
+                }}
+                aria-label="Close widget"
               >
-                <IconPlay size={20} />
+                <IconClose size={14} />
               </button>
+            </div>
+          )}
+
+          {unfinishedSong && (
+            <div
+              className="glass-widget-card liquid-glass"
+              role="button"
+              tabIndex={0}
+              onClick={() => playSong(unfinishedSong, queue.length > 0 ? queue : heroPool)}
+            >
+              <div className="widget-cover-fan">
+                {fanCoversB.length > 0 ? (
+                  fanCoversB.map((u, i) => <img key={i} src={u} alt="" />)
+                ) : (
+                  <div style={{ width: 56, height: 56, borderRadius: 12, background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <IconNote size={22} />
+                  </div>
+                )}
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'rgba(239,241,245,0.72)' }}>{isId ? 'Belum selesai' : 'Unfinished'}</div>
+                <div style={{ fontWeight: 800, fontSize: 15.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {unfinishedSong.title}
+                </div>
+                <div style={{ fontSize: 12.5, color: 'rgba(239,241,245,0.74)' }}>
+                  {queue.length > 1
+                    ? `${isId ? 'Lagu' : 'Track'} ${Math.max(1, queueIndex + 1)} ${isId ? 'dari' : 'of'} ${queue.length}`
+                    : unfinishedSong.artistNames}
+                </div>
+              </div>
+              <span className="spine-play-btn" style={{ width: 42, height: 42 }}>
+                <IconPlay size={16} />
+              </span>
             </div>
           )}
         </div>
       </section>
 
-      {(homeLoading || loadingCol) && (
-        <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>{copy.home.loading}</div>
-          <div className="skeleton-line" style={{ width: '44%' }} />
-          <div className="skeleton-line" style={{ width: '72%' }} />
-        </div>
-      )}
-
-      {/* HORIZONTAL SHELF TITLE TABS + SIGNATURE ACCORDION VERTICAL-SPINE CAROUSEL */}
-      {shelfTabs.length > 0 && (
-        <section>
-          <div className="shelf-tabs-row">
-            <div className="shelf-tabs-scroll" role="tablist">
-              {shelfTabs.map((t) => (
-                <button
-                  key={t.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={currentTabObj?.key === t.key}
-                  className={`shelf-tab-heading${currentTabObj?.key === t.key ? ' active' : ''}`}
-                  onClick={() => {
-                    setActiveShelfKey(t.key);
-                    setExpandedCardIdx(0);
-                  }}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="btn-secondary" style={{ minHeight: 36, padding: '0 16px' }} onClick={() => setShowAllShelvesModal(true)}>
-              {isId ? 'Semua rak' : 'All shelves'}
-            </button>
+      {/* HORIZONTAL SHELF TABS + SEMUA RAK (ref_01_beranda.png) */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="shelf-tabs-row">
+          <div className="shelf-tabs-scroll" role="tablist">
+            {shelfTabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={activeShelf?.key === tab.key}
+                className={`shelf-tab-heading${activeShelf?.key === tab.key ? ' active' : ''}`}
+                onClick={() => {
+                  setActiveShelfKey(tab.key);
+                  setExpandedCardIdx(Math.min(2, Math.max(0, tab.cards.length - 1)));
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
 
-          {/* Accordion Book-Spine Carousel */}
+          <button type="button" className="btn-secondary" onClick={() => setShowAllShelvesModal(true)}>
+            {isId ? 'Semua rak' : 'All shelves'}
+          </button>
+        </div>
+
+        {/* SIGNATURE ACCORDION VERTICAL-SPINE CAROUSEL (NO SCROLLBAR!) */}
+        {homeLoading && activeCards.length === 0 ? (
+          <div className="spine-carousel">
+            {Array.from({ length: 10 }).map((_, i) => (
+              <div key={i} className={`spine-card${i === 2 ? ' expanded' : ''}`}>
+                <div className="skeleton-line" style={{ height: '100%', borderRadius: 0 }} />
+              </div>
+            ))}
+          </div>
+        ) : activeCards.length > 0 ? (
           <div className="spine-carousel">
             {activeCards.map((card, idx) => {
-              const isExp = idx === safeExpandedIdx;
+              const isExpanded = idx === safeExpandedIdx;
               return (
                 <div
-                  key={`${currentTabObj?.key}_${card.id}_${idx}`}
-                  role="button"
-                  tabIndex={0}
-                  className={`spine-card${isExp ? ' expanded' : ''}`}
-                  style={!card.thumbnailUrl && card.accentBg ? { background: `linear-gradient(160deg, ${card.accentBg}, #0d1216)` } : undefined}
+                  key={card.id}
+                  className={`spine-card${isExpanded ? ' expanded' : ''}`}
+                  style={card.accentBg && !card.thumbnailUrl ? { background: card.accentBg } : undefined}
                   onMouseEnter={() => setExpandedCardIdx(idx)}
                   onClick={() => {
-                    if (isExp) card.onPlay();
+                    if (isExpanded) card.onPlay();
                     else setExpandedCardIdx(idx);
                   }}
+                  role="button"
+                  tabIndex={0}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      card.onPlay();
+                      if (isExpanded) card.onPlay();
+                      else setExpandedCardIdx(idx);
                     }
                   }}
                 >
-                  {card.thumbnailUrl && <img className="spine-card-img" src={card.thumbnailUrl} alt="" loading="lazy" />}
-                  <div className="spine-card-scrim" />
-                  <span className="spine-vertical-title">{card.title}</span>
-                  <div className="spine-expanded-overlay">
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="spine-expanded-title">{card.title}</div>
-                      <div className="spine-expanded-sub">{card.subtitle}</div>
+                  {card.collageUrls && card.collageUrls.length >= 4 ? (
+                    isExpanded ? (
+                      <div className="spine-collage-2x2">
+                        {card.collageUrls.slice(0, 4).map((u, ci) => <img key={ci} src={u} alt="" loading="lazy" />)}
+                      </div>
+                    ) : (
+                      <div className="spine-split-2">
+                        <img src={card.collageUrls[0]} alt="" loading="lazy" />
+                        <img src={card.collageUrls[2]} alt="" loading="lazy" />
+                      </div>
+                    )
+                  ) : card.thumbnailUrl ? (
+                    <img className="spine-card-bg" src={card.thumbnailUrl} alt="" loading="lazy" />
+                  ) : null}
+
+                  <div className="spine-scrim" />
+
+                  {isExpanded ? (
+                    <div className="spine-expanded-meta">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontFamily: 'var(--font-display)', fontSize: 19, fontWeight: 800, color: '#ffffff', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {card.title}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.78)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 2 }}>
+                          {card.subtitle}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="spine-play-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          card.onPlay();
+                        }}
+                        aria-label={`Putar ${card.title}`}
+                      >
+                        <IconPlay size={17} />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="circle-white-play"
-                      style={{ width: 44, height: 44 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        card.onPlay();
-                      }}
-                      aria-label={`Play ${card.title}`}
-                    >
-                      <IconPlay size={18} />
-                    </button>
-                  </div>
+                  ) : (
+                    <span className="spine-vertical-label">{card.title}</span>
+                  )}
                 </div>
               );
             })}
           </div>
-        </section>
-      )}
+        ) : (
+          <div className="state-box">
+            <p className="state-body">{isId ? 'Halaman gagal dimuat.' : 'Failed to load feed.'}</p>
+            <button type="button" className="btn-primary" onClick={refreshHome}>
+              {isId ? 'Coba lagi' : 'Try again'}
+            </button>
+          </div>
+        )}
+      </section>
 
-      {/* Quick Picks Track List below spine carousel for instant 1-click play */}
+      {/* BELOW-THE-FOLD: QUICK PICKS & FEED SHELVES */}
       {quickSongs.length > 0 && (
-        <section>
-          <div className="section-header">
-            <h2 className="section-title">{isId ? 'Pilihan cepat untukmu' : 'Quick picks for you'}</h2>
-            <button type="button" className="btn-ghost" onClick={() => playSong(quickSongs[0], quickSongs)}>
-              <IconPlay size={14} /> {copy.home.playAll}
+        <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 className="section-title">{isId ? 'Pilihan cepat untukmu' : 'Quick picks'}</h2>
+            <button type="button" className="btn-secondary" onClick={() => playSong(quickSongs[0], quickSongs)}>
+              <IconPlay size={13} /> {isId ? 'Putar semua' : 'Play all'}
             </button>
           </div>
           <div className="quick-picks-grid">
-            {quickSongs.slice(0, 8).map((song) => (
-              <TrackRow
-                key={song.id}
-                song={song}
-                trailingExtra={song.durationSec ? <span className="track-dur">{formatTime(song.durationSec)}</span> : null}
-              />
+            {quickSongs.slice(0, 8).map((s) => (
+              <TrackRow key={s.id} song={s} />
             ))}
           </div>
         </section>
       )}
 
-      {/* Semua Rak / Atur Rak Modal */}
+      {loadingCol && (
+        <div className="state-box" style={{ padding: 18 }}>
+          <p className="state-body">{isId ? 'Membuka daftar lagu...' : 'Opening collection...'}</p>
+        </div>
+      )}
+
+      {/* ATUR RAK / SEMUA RAK MODAL */}
       {showAllShelvesModal && (
         <div className="modal-backdrop" onClick={() => setShowAllShelvesModal(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={isId ? 'Atur Rak Beranda' : 'Customize Home Shelves'}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Atur rak">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 className="section-title">{isId ? 'Semua Rak Beranda' : 'All Home Shelves'}</h3>
-              <button type="button" className="icon-btn" onClick={() => setShowAllShelvesModal(false)} aria-label="Close">
-                <IconClose size={16} />
-              </button>
+              <h3 className="section-title">{isId ? 'Atur rak Beranda' : 'Customize Home Shelves'}</h3>
+              <button type="button" className="icon-btn" onClick={() => setShowAllShelvesModal(false)}><IconClose size={18} /></button>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {shelfOrder.map((id, idx) => {
-                const lbl = SHELF_LABELS[id];
-                if (!lbl) return null;
-                const hidden = hiddenShelves.has(id);
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {shelfOrder.map((key, idx) => {
+                const label = SHELF_META[key]?.[isId ? 'id' : 'en'] || key;
+                const hidden = hiddenShelves.has(key);
                 return (
-                  <div
-                    key={id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '10px 14px',
-                      borderRadius: 14,
-                      background: 'rgba(255,255,255,0.06)',
-                    }}
-                  >
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13.5, fontWeight: 600 }}>
-                      <input
-                        type="checkbox"
-                        checked={!hidden}
-                        onChange={() => {
-                          const arr = settings.hiddenHomeShelves ?? [];
-                          updateSettings({
-                            hiddenHomeShelves: arr.includes(id) ? arr.filter((x) => x !== id) : [...arr, id],
-                          });
-                        }}
-                      />
-                      <span style={{ opacity: hidden ? 0.5 : 1 }}>{isId ? lbl.id : lbl.en}</span>
-                    </label>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === 0}
-                        onClick={() => {
-                          const next = [...shelfOrder];
-                          const [m] = next.splice(idx, 1);
-                          next.splice(idx - 1, 0, m);
-                          updateSettings({ homeShelfOrder: next });
-                        }}
-                      >
-                        <IconArrowUp size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        disabled={idx === shelfOrder.length - 1}
-                        onClick={() => {
-                          const next = [...shelfOrder];
-                          const [m] = next.splice(idx, 1);
-                          next.splice(idx + 1, 0, m);
-                          updateSettings({ homeShelfOrder: next });
-                        }}
-                      >
-                        <IconArrowDown size={14} />
+                  <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderRadius: 14, background: 'rgba(255,255,255,0.06)' }}>
+                    <span style={{ fontWeight: 600, opacity: hidden ? 0.45 : 1 }}>{label}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button type="button" className="icon-btn" disabled={idx === 0} onClick={() => moveShelfOrder(key, -1)}><IconArrowUp size={15} /></button>
+                      <button type="button" className="icon-btn" disabled={idx === shelfOrder.length - 1} onClick={() => moveShelfOrder(key, 1)}><IconArrowDown size={15} /></button>
+                      <button type="button" className={`toggle-switch${!hidden ? ' on' : ''}`} onClick={() => toggleHideShelf(key)}>
+                        <span className="toggle-thumb" />
                       </button>
                     </div>
                   </div>
                 );
               })}
-            </div>
-            <div className="form-row" style={{ justifyContent: 'space-between' }}>
-              <button type="button" className="btn-secondary" onClick={() => updateSettings({ homeShelfOrder: DEFAULT_SHELF_ORDER, hiddenHomeShelves: [] })}>
-                Reset
-              </button>
-              <button type="button" className="btn-primary" style={{ minHeight: 38 }} onClick={() => setShowAllShelvesModal(false)}>
-                {isId ? 'Selesai' : 'Done'}
-              </button>
             </div>
           </div>
         </div>
