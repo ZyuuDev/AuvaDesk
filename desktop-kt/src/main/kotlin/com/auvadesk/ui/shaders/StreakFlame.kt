@@ -6,13 +6,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import kotlinx.coroutines.delay
 import kotlin.math.*
 
 /**
- * Exact 10-tier animated 60fps 3-pronged Bezier Streak Flame (Redup -> Galaksi),
- * matching ref_10_kamu_real.png and exact hue/threshold progression.
+ * 10-tier animated 60fps 3-pronged Bezier Streak Flame (Redup -> Galaksi).
+ * Driven purely in the draw phase by the shared VSync clock with zero recompositions/sec
+ * and reused Path instances (zero per-frame SkPath allocations).
  */
+@Immutable
 data class StreakTierInfo(
     val index: Int,
     val name: String,
@@ -45,6 +46,31 @@ object StreakTiers {
     fun nextTier(days: Int): StreakTierInfo? = ALL.firstOrNull { it.minDays > days }
 }
 
+private class StreakFlameDrawCache(tier: StreakTierInfo, dimmed: Boolean) {
+    val outerPath = Path()
+    val midPath = Path()
+    val corePath = Path()
+    private val dimAlpha = if (dimmed) 0.52f else 1f
+    val glowColors = listOf(
+        tier.glowColor.copy(alpha = 0.58f * dimAlpha),
+        tier.outerColor.copy(alpha = 0.16f * dimAlpha),
+        Color.Transparent
+    )
+    val outerColors = listOf(
+        tier.midColor.copy(alpha = 0.98f * dimAlpha),
+        tier.outerColor.copy(alpha = 0.98f * dimAlpha),
+        tier.outerColor.copy(alpha = 0.92f * dimAlpha)
+    )
+    val midColors = listOf(
+        tier.coreColor.copy(alpha = 0.92f * dimAlpha),
+        tier.midColor.copy(alpha = 0.96f * dimAlpha)
+    )
+    val coreColors = listOf(
+        Color.White.copy(alpha = 0.95f * dimAlpha),
+        tier.coreColor.copy(alpha = 0.95f * dimAlpha)
+    )
+}
+
 @Composable
 fun AnimatedStreakFlame(
     days: Int,
@@ -53,37 +79,33 @@ fun AnimatedStreakFlame(
     animate: Boolean = true
 ) {
     val tier = tierOverride ?: StreakTiers.forDays(days)
-    var phase by remember { mutableStateOf(0f) }
-
-    LaunchedEffect(animate, tier.index) {
-        if (!animate) return@LaunchedEffect
-        var last = System.nanoTime()
-        while (true) {
-            delay(16L)
-            val now = System.nanoTime()
-            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            last = now
-            phase += dt * 3.1f * tier.swaySpeed
-        }
-    }
+    val dimmed = days <= 0 && tierOverride == null
+    val timeProvider = rememberVSyncTimeProvider(enabled = animate)
+    val cache = remember(tier.index, dimmed) { StreakFlameDrawCache(tier, dimmed) }
 
     Canvas(modifier = modifier) {
-        drawStreakFlame(tier, phase, days <= 0 && tierOverride == null)
+        val phase = timeProvider() * 3.1f * tier.swaySpeed
+        drawStreakFlame(tier, phase, dimmed, cache)
     }
 }
 
-private fun DrawScope.drawStreakFlame(tier: StreakTierInfo, t: Float, dimmed: Boolean) {
+private fun DrawScope.drawStreakFlame(
+    tier: StreakTierInfo,
+    t: Float,
+    dimmed: Boolean,
+    cache: StreakFlameDrawCache
+) {
     val w = size.width
     val h = size.height
+    if (w < 2f || h < 2f) return
     val cx = w * 0.50f
     val baseY = h * 0.88f
     val scale = min(w, h)
-    val dimAlpha = if (dimmed) 0.52f else 1f
 
     // 1. Soft radial aura glow behind flame
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(tier.glowColor.copy(alpha = 0.58f * dimAlpha), tier.outerColor.copy(alpha = 0.16f * dimAlpha), Color.Transparent),
+            colors = cache.glowColors,
             center = Offset(cx, h * 0.56f),
             radius = scale * 0.56f
         ),
@@ -96,115 +118,104 @@ private fun DrawScope.drawStreakFlame(tier: StreakTierInfo, t: Float, dimmed: Bo
     val swayRight = cos(t * 1.18f + 0.4f) * scale * 0.034f
     val breath = 1f + sin(t * 1.7f) * 0.035f
 
-    // 2. Outer 3-pronged crisp silhouette (left tongue + tall central tongue + right tongue)
-    val outerPath = Path().apply {
-        moveTo(cx, baseY)
-        // Left base -> left tongue tip -> valley -> center tip
-        cubicTo(
-            cx - scale * 0.34f, baseY - scale * 0.04f,
-            cx - scale * 0.38f, h * 0.52f,
-            cx - scale * 0.25f + swayLeft, h * 0.34f
-        )
-        cubicTo(
-            cx - scale * 0.22f, h * 0.44f,
-            cx - scale * 0.16f, h * 0.46f,
-            cx - scale * 0.14f, h * 0.42f
-        )
-        // Tall central spire
-        cubicTo(
-            cx - scale * 0.13f, h * 0.24f,
-            cx - scale * 0.05f + swayMain * 0.5f, h * 0.12f,
-            cx + swayMain, h * (0.08f + (1f - breath) * 0.2f)
-        )
-        // Down to right valley
-        cubicTo(
-            cx + scale * 0.09f + swayMain * 0.4f, h * 0.18f,
-            cx + scale * 0.16f, h * 0.30f,
-            cx + scale * 0.17f, h * 0.41f
-        )
-        // Right prong
-        cubicTo(
-            cx + scale * 0.21f, h * 0.35f,
-            cx + scale * 0.27f + swayRight, h * 0.26f,
-            cx + scale * 0.29f + swayRight, h * 0.27f
-        )
-        cubicTo(
-            cx + scale * 0.38f, h * 0.48f,
-            cx + scale * 0.35f, baseY - scale * 0.04f,
-            cx, baseY
-        )
-        close()
-    }
+    // 2. Outer 3-pronged crisp silhouette (reused Path)
+    val outerPath = cache.outerPath
+    outerPath.rewind()
+    outerPath.moveTo(cx, baseY)
+    outerPath.cubicTo(
+        cx - scale * 0.34f, baseY - scale * 0.04f,
+        cx - scale * 0.38f, h * 0.52f,
+        cx - scale * 0.25f + swayLeft, h * 0.34f
+    )
+    outerPath.cubicTo(
+        cx - scale * 0.22f, h * 0.44f,
+        cx - scale * 0.16f, h * 0.46f,
+        cx - scale * 0.14f, h * 0.42f
+    )
+    outerPath.cubicTo(
+        cx - scale * 0.13f, h * 0.24f,
+        cx - scale * 0.05f + swayMain * 0.5f, h * 0.12f,
+        cx + swayMain, h * (0.08f + (1f - breath) * 0.2f)
+    )
+    outerPath.cubicTo(
+        cx + scale * 0.09f + swayMain * 0.4f, h * 0.18f,
+        cx + scale * 0.16f, h * 0.30f,
+        cx + scale * 0.17f, h * 0.41f
+    )
+    outerPath.cubicTo(
+        cx + scale * 0.21f, h * 0.35f,
+        cx + scale * 0.27f + swayRight, h * 0.26f,
+        cx + scale * 0.29f + swayRight, h * 0.27f
+    )
+    outerPath.cubicTo(
+        cx + scale * 0.38f, h * 0.48f,
+        cx + scale * 0.35f, baseY - scale * 0.04f,
+        cx, baseY
+    )
+    outerPath.close()
 
     drawPath(
         path = outerPath,
         brush = Brush.verticalGradient(
-            colors = listOf(
-                tier.midColor.copy(alpha = 0.98f * dimAlpha),
-                tier.outerColor.copy(alpha = 0.98f * dimAlpha),
-                tier.outerColor.copy(alpha = 0.92f * dimAlpha)
-            ),
+            colors = cache.outerColors,
             startY = h * 0.08f,
             endY = baseY
         )
     )
 
-    // 3. Mid warm tongue layer
-    val midPath = Path().apply {
-        moveTo(cx, baseY - scale * 0.03f)
-        cubicTo(
-            cx - scale * 0.24f, baseY - scale * 0.05f,
-            cx - scale * 0.25f, h * 0.55f,
-            cx - scale * 0.14f + swayLeft * 0.6f, h * 0.42f
-        )
-        cubicTo(
-            cx - scale * 0.08f, h * 0.34f,
-            cx - scale * 0.04f, h * 0.26f,
-            cx + swayMain * 0.72f, h * 0.23f
-        )
-        cubicTo(
-            cx + scale * 0.08f, h * 0.32f,
-            cx + scale * 0.14f + swayRight * 0.5f, h * 0.42f,
-            cx + scale * 0.21f + swayRight * 0.4f, h * 0.48f
-        )
-        cubicTo(
-            cx + scale * 0.26f, h * 0.66f,
-            cx + scale * 0.22f, baseY - scale * 0.05f,
-            cx, baseY - scale * 0.03f
-        )
-        close()
-    }
+    // 3. Mid warm tongue layer (reused Path)
+    val midPath = cache.midPath
+    midPath.rewind()
+    midPath.moveTo(cx, baseY - scale * 0.03f)
+    midPath.cubicTo(
+        cx - scale * 0.24f, baseY - scale * 0.05f,
+        cx - scale * 0.25f, h * 0.55f,
+        cx - scale * 0.14f + swayLeft * 0.6f, h * 0.42f
+    )
+    midPath.cubicTo(
+        cx - scale * 0.08f, h * 0.34f,
+        cx - scale * 0.04f, h * 0.26f,
+        cx + swayMain * 0.72f, h * 0.23f
+    )
+    midPath.cubicTo(
+        cx + scale * 0.08f, h * 0.32f,
+        cx + scale * 0.14f + swayRight * 0.5f, h * 0.42f,
+        cx + scale * 0.21f + swayRight * 0.4f, h * 0.48f
+    )
+    midPath.cubicTo(
+        cx + scale * 0.26f, h * 0.66f,
+        cx + scale * 0.22f, baseY - scale * 0.05f,
+        cx, baseY - scale * 0.03f
+    )
+    midPath.close()
     drawPath(
         path = midPath,
         brush = Brush.verticalGradient(
-            colors = listOf(
-                tier.coreColor.copy(alpha = 0.92f * dimAlpha),
-                tier.midColor.copy(alpha = 0.96f * dimAlpha)
-            ),
+            colors = cache.midColors,
             startY = h * 0.23f,
             endY = baseY
         )
     )
 
-    // 4. Inner hot bright teardrop core
-    val corePath = Path().apply {
-        moveTo(cx, baseY - scale * 0.06f)
-        cubicTo(
-            cx - scale * 0.14f, baseY - scale * 0.08f,
-            cx - scale * 0.14f, h * 0.60f,
-            cx + swayMain * 0.35f, h * 0.44f
-        )
-        cubicTo(
-            cx + scale * 0.14f, h * 0.60f,
-            cx + scale * 0.14f, baseY - scale * 0.08f,
-            cx, baseY - scale * 0.06f
-        )
-        close()
-    }
+    // 4. Inner hot bright teardrop core (reused Path)
+    val corePath = cache.corePath
+    corePath.rewind()
+    corePath.moveTo(cx, baseY - scale * 0.06f)
+    corePath.cubicTo(
+        cx - scale * 0.14f, baseY - scale * 0.08f,
+        cx - scale * 0.14f, h * 0.60f,
+        cx + swayMain * 0.35f, h * 0.44f
+    )
+    corePath.cubicTo(
+        cx + scale * 0.14f, h * 0.60f,
+        cx + scale * 0.14f, baseY - scale * 0.08f,
+        cx, baseY - scale * 0.06f
+    )
+    corePath.close()
     drawPath(
         path = corePath,
         brush = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.95f * dimAlpha), tier.coreColor.copy(alpha = 0.95f * dimAlpha)),
+            colors = cache.coreColors,
             startY = h * 0.44f,
             endY = baseY - scale * 0.06f
         )

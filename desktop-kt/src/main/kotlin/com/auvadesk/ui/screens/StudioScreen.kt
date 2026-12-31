@@ -11,19 +11,32 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auvadesk.core.DjStudioEngine
+import com.auvadesk.core.Song
 import com.auvadesk.state.AppController
 import com.auvadesk.ui.components.CoverArtImage
 import com.auvadesk.ui.components.rememberRemoteImage
@@ -31,36 +44,54 @@ import com.auvadesk.ui.shaders.StudioMetalChassis
 import com.auvadesk.ui.shaders.StudioMetalKnob
 import com.auvadesk.ui.shaders.StudioVinylDeck
 import com.auvadesk.ui.theme.LocalAuvaPalette
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@Stable
+private class StudioPlatterHolder {
+    var angleRad by mutableFloatStateOf(0f)
+    var scratchOffsetSec by mutableDoubleStateOf(0.0)
+}
+
 /**
- * AuvaDesk Studio matching ref_07_pengaturan.png 1:1 with real Skia GPU SKSL Shaders:
- *  - Clean dark brushed-metal fullscreen console with top tabs: Satu lagu | Dua lagu | Video lirik | Mix tersimpan | Potong .WAV
- *  - Top BPM indicator + Undo/Redo + Simpan file (.WAV)
- *  - 3-lane interactive DAW timeline (Lagu waveform + Filter High pass/Low pass draggable curve + Efek events)
- *  - Bottom 3 SKSL cast-aluminum modules:
- *     1) Left: Loop 4 (-/+) + Rewind/Play recessed buttons + SKSL 96-dot Vinyl Platter + Articulated Metallic Tonearm
- *     2) Center: Switchable Efek (12-pad 2x6 matrix Q..Y / A..H) | Cue (Hot Cues 1-4) | Sampler (10 PCM sounds) + Auto DJ + Rekam
- *     3) Right: SKSL 22-flute Brushed-Metal Filter, High, Mid, Low, Gain knobs + Key lock + Nada (- 0 +) + calibrated vertical Tempo fader!
+ * AuvaDesk Studio Console with real Skia GPU SKSL Shaders:
+ *  - Dark brushed-metal fullscreen console with top tabs: Satu lagu | Dua lagu | Video lirik | Mix tersimpan | Potong .WAV
+ *  - Draggable titlebar strip + compact window controls (Minimize / Maximize-Restore / Close)
+ *  - Zero-recomposition VSync spinning 96-dot vinyl platter & isolated playback timeline
+ *  - Non-destructive Studio DSP (Filter, all 12 FX pads + Q..Y/A..H keys, Tempo, Beat Loop)
+ *  - Real async 16-bit 48kHz .WAV exporter & trimmer decoding actual song audio
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun StudioScreen(app: AppController, initialTab: String = "single") {
+fun StudioScreen(
+    app: AppController,
+    initialTab: String = "single",
+    isMaximized: Boolean = false,
+    onMinimize: () -> Unit = {},
+    onMaximizeToggle: () -> Unit = {},
+    onClose: () -> Unit = {},
+    draggableArea: @Composable (@Composable () -> Unit) -> Unit = { it() }
+) {
     val pal = LocalAuvaPalette.current
+    val scope = rememberCoroutineScope()
+    val studioFocusRequester = remember { FocusRequester() }
     val song = app.currentSong
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var bpm by remember(song?.id) { mutableStateOf((app.currentChords?.bpm ?: 122.0).toFloat()) }
     var tempoPct by remember { mutableStateOf(0f) } // -20..+20%
-    var keyLock by remember { mutableStateOf(true) }
-    var pitchSemi by remember { mutableStateOf(0) }
+    var keyLock by remember { mutableStateOf(app.settings.eq.preservesPitch) }
+    var pitchSemi by remember { mutableStateOf(app.settings.eq.pitchSemitones) }
     var loopBeats by remember { mutableStateOf(4) }
     var loopActive by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
 
     // Rotary hardware knobs (-1f..1f)
     var filterVal by remember { mutableStateOf(0f) }
@@ -74,11 +105,12 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
     var activeFxId by remember { mutableStateOf<String?>(null) }
     var autoDjOn by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
+    val latestRecording by rememberUpdatedState(recording)
 
     // Timeline data + undo/redo stacks
-    val fxEvents = remember { mutableStateListOf<DjStudioEngine.TimelineFxEvent>() }
-    val redoStack = remember { mutableStateListOf<DjStudioEngine.TimelineFxEvent>() }
-    val filterPoints = remember {
+    val fxEvents = remember(song?.id) { mutableStateListOf<DjStudioEngine.TimelineFxEvent>() }
+    val redoStack = remember(song?.id) { mutableStateListOf<DjStudioEngine.TimelineFxEvent>() }
+    val filterPoints = remember(song?.id) {
         mutableStateListOf(
             DjStudioEngine.FilterPoint(0f, 0f),
             DjStudioEngine.FilterPoint(0.25f, 0f),
@@ -87,12 +119,16 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
             DjStudioEngine.FilterPoint(1f, 0f)
         )
     }
-    val hotCues = remember { mutableStateListOf<Double?>(null, null, null, null) }
+    val hotCues = remember(song?.id) { mutableStateListOf<Double?>(null, null, null, null) }
 
     // Dual deck Automix state
     var crossfader by remember { mutableStateOf(0.5f) }
     var automixTransition by remember { mutableStateOf("Otomatis") }
-    var deckBSong by remember { mutableStateOf(app.queue.getOrNull(app.queueIndex + 1) ?: app.likedSongs.lastOrNull()) }
+    var deckBSong by remember(song?.id, app.queue.size) {
+        mutableStateOf(app.queue.getOrNull(app.queueIndex + 1) ?: app.likedSongs.firstOrNull { it.id != song?.id })
+    }
+    var deckBPickerOpen by remember { mutableStateOf(false) }
+    var automixBusy by remember { mutableStateOf(false) }
 
     // Video Lirik Studio state
     var clipLenSec by remember { mutableStateOf(30) }
@@ -107,31 +143,104 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
     var trimFadeOut by remember { mutableStateOf(true) }
     var trimStem by remember { mutableStateOf("Utuh") }
 
-    // Spinning vinyl angle at 33.3 RPM (real 60fps!)
-    var platterAngle by remember { mutableStateOf(0f) }
-    LaunchedEffect(app.isPlaying, tempoPct) {
-        var last = System.nanoTime()
-        while (app.isPlaying) {
-            delay(16L)
-            val now = System.nanoTime()
-            val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            last = now
-            val speedFactor = 1f + tempoPct / 100f
-            platterAngle += dt * (3.49f * speedFactor) // 33.3 RPM in rad/s
+    // Sync non-destructive Studio DSP overrides and cleanly reset when leaving Studio!
+    DisposableEffect(Unit) {
+        onDispose {
+            app.audio.studioFilterNorm = 0f
+            app.audio.studioActiveFx = null
+            app.audio.studioTempoPct = 0f
+            app.audio.studioLoopStartSec = -1.0
+            app.audio.studioLoopEndSec = -1.0
+            app.audio.fadeMultiplier = 1f
+        }
+    }
+
+    LaunchedEffect(filterVal) { app.audio.studioFilterNorm = filterVal }
+    LaunchedEffect(tempoPct) { app.audio.studioTempoPct = tempoPct }
+    LaunchedEffect(activeFxId) { app.audio.studioActiveFx = activeFxId }
+
+    // Real Beat Loop sync into AudioEngine
+    fun applyBeatLoop(active: Boolean, beats: Int) {
+        if (!active) {
+            app.audio.studioLoopStartSec = -1.0
+            app.audio.studioLoopEndSec = -1.0
+        } else {
+            val start = app.playbackClock.currentTimeSec.coerceAtLeast(0.0)
+            val span = (60.0 / bpm.coerceIn(60f, 200f)) * beats.coerceIn(1, 16)
+            app.audio.studioLoopStartSec = start
+            app.audio.studioLoopEndSec = start + span
+        }
+    }
+
+    // Isolated VSync platter rotation (runs ONLY on Single tab while playing -> 0 recompositions/sec!)
+    val platter = remember { StudioPlatterHolder() }
+    val latestTempoPct by rememberUpdatedState(tempoPct)
+    LaunchedEffect(activeTab == "single", app.isPlaying) {
+        if (activeTab != "single" || !app.isPlaying) return@LaunchedEffect
+        var lastNs = 0L
+        while (true) {
+            withFrameNanos { nowNs ->
+                if (lastNs != 0L) {
+                    val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    val speedFactor = 1f + latestTempoPct / 100f
+                    platter.angleRad += dt * (3.49f * speedFactor) // 33.3 RPM
+                }
+                lastNs = nowNs
+            }
         }
     }
 
     val coverBitmap = rememberRemoteImage(song?.thumbnailUrl)
-    val progress = if (app.durationSec > 1.0) (app.currentTimeSec / app.durationSec).toFloat().coerceIn(0f, 1f) else 0f
+    val filterPath = remember { Path() }
+
+    val keyToPad = remember {
+        mapOf(
+            Key.Q to "echo", Key.W to "echo_out", Key.E to "reverb",
+            Key.R to "flanger", Key.T to "phaser", Key.Y to "stutter",
+            Key.A to "gate", Key.S to "tape_stop", Key.D to "reverse",
+            Key.F to "half_time", Key.G to "radio", Key.H to "bitcrush"
+        )
+    }
+
+    LaunchedEffect(activeTab, padMode) {
+        if (activeTab == "single" && padMode == "efek") {
+            runCatching { studioFocusRequester.requestFocus() }
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0A0B0D))
+            .focusRequester(studioFocusRequester)
+            .focusable()
+            .onKeyEvent { ev ->
+                if (activeTab != "single" || padMode != "efek" || app.isTextInputFocused) return@onKeyEvent false
+                val padId = keyToPad[ev.key] ?: return@onKeyEvent false
+                val pad = DjStudioEngine.FX_PADS.firstOrNull { it.id == padId } ?: return@onKeyEvent false
+                when (ev.type) {
+                    KeyEventType.KeyDown -> {
+                        if (activeFxId != pad.id) {
+                            activeFxId = pad.id
+                            if (latestRecording) {
+                                val dur = app.playbackClock.durationSec
+                                val p = if (dur > 1.0) (app.playbackClock.currentTimeSec / dur).toFloat().coerceIn(0f, 1f) else 0f
+                                fxEvents.add(DjStudioEngine.TimelineFxEvent("ev_${System.currentTimeMillis()}", pad.id, pad.label, p, (p + 0.08f).coerceAtMost(1f), pad.colorHex))
+                            }
+                        }
+                        true
+                    }
+                    KeyEventType.KeyUp -> {
+                        if (activeFxId == pad.id) activeFxId = null
+                        true
+                    }
+                    else -> false
+                }
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ---- TOP CONSOLE BAR (matching ref_07_pengaturan.png!) ----
+        // ---- TOP CONSOLE BAR + DRAGGABLE TITLEBAR + WINDOW CONTROLS ----
         Row(modifier = Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF1A1C20)).clickable { app.navigateBack() },
@@ -139,9 +248,8 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
             ) { Icon(Icons.Rounded.ChevronLeft, "Keluar", tint = Color.White, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(10.dp))
             Text("AuvaDesk Studio", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
 
-            // Mode tabs
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(
                     "single" to "Satu lagu",
@@ -155,30 +263,38 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                         Modifier.clip(RoundedCornerShape(10.dp))
                             .background(if (sel) Color(0xFF282B30) else Color.Transparent)
                             .clickable { activeTab = id }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
                     ) { Text(lbl, color = if (sel) Color.White else Color(0xFF8C929C), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold) }
                 }
             }
 
-            Spacer(Modifier.weight(1f))
-
-            // Center-right beat dots + BPM adjuster
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val activeBeat = ((app.currentTimeSec * (bpm / 60.0)).toInt()) % 4
-                for (b in 0..3) {
+            // Draggable spacer strip with double-click maximize
+            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                draggableArea {
                     Box(
-                        Modifier.width(if (b == activeBeat && app.isPlaying) 14.dp else 10.dp).height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (b == activeBeat && app.isPlaying) pal.accent else Color(0xFF343840))
+                        Modifier.fillMaxSize().pointerInput(Unit) {
+                            detectTapGestures(onDoubleTap = { onMaximizeToggle() })
+                        }
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                SmallStudioBtn("-") { bpm = (bpm - 1f).coerceIn(60f, 200f) }
-                Text("${bpm.roundToInt()} BPM", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                SmallStudioBtn("+") { bpm = (bpm + 1f).coerceIn(60f, 200f) }
             }
 
-            Spacer(Modifier.width(16.dp))
+            // Isolated leaf beat indicator + BPM adjuster
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioBeatIndicator(app = app, bpm = bpm, accent = pal.accent)
+                Spacer(Modifier.width(6.dp))
+                SmallStudioBtn("-") {
+                    bpm = (bpm - 1f).coerceIn(60f, 200f)
+                    if (loopActive) applyBeatLoop(true, loopBeats)
+                }
+                Text("${bpm.roundToInt()} BPM", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                SmallStudioBtn("+") {
+                    bpm = (bpm + 1f).coerceIn(60f, 200f)
+                    if (loopActive) applyBeatLoop(true, loopBeats)
+                }
+            }
+
+            Spacer(Modifier.width(12.dp))
 
             // Undo, Redo, Simpan file (.WAV)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -189,26 +305,46 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                     if (redoStack.isNotEmpty()) fxEvents.add(redoStack.removeLast())
                 }
                 Row(
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFF23262B))
-                        .clickable {
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                        .background(if (exporting) pal.accent.copy(alpha = 0.35f) else Color(0xFF23262B))
+                        .clickable(enabled = !exporting) {
+                            val baseName = (song?.title ?: "AuvaDesk_Mix").replace(Regex("[^a-zA-Z0-9 _-]"), "").ifBlank { "AuvaDesk_Mix" }
                             val chooser = JFileChooser().apply {
-                                selectedFile = File("${(song?.title ?: "AuvaDesk_Mix").replace(Regex("[^a-zA-Z0-9 _-]"), "")}.wav")
+                                selectedFile = File("$baseName.wav")
                                 fileFilter = FileNameExtensionFilter("WAV Audio", "wav")
                             }
                             if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                val saved = app.dj.exportMixWav(
-                                    mixName = song?.title ?: "AuvaDesk Mix",
-                                    songTitles = listOfNotNull(song?.title, deckBSong?.title),
-                                    durationSec = song?.durationSec ?: 60,
-                                    fxEvents = fxEvents.toList(),
-                                    trimStartRatio = trimStart,
-                                    trimEndRatio = trimEnd,
-                                    fadeIn = trimFadeIn,
-                                    fadeOut = trimFadeOut,
-                                    outFile = chooser.selectedFile
-                                )
-                                app.refreshLibraryFromDb()
-                                app.showToast("Mix diekspor: ${saved.name}.wav")
+                                val raw = chooser.selectedFile
+                                val outFile = if (raw.name.endsWith(".wav", true)) raw else File(raw.parentFile, "${raw.name}.wav")
+                                exporting = true
+                                app.showToast("Mengekspor audio nyata ke .WAV...")
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            app.dj.exportMixWav(
+                                                mixName = song?.title ?: "AuvaDesk Mix",
+                                                songTitles = listOfNotNull(song?.title, deckBSong?.title),
+                                                durationSec = song?.durationSec ?: 60,
+                                                fxEvents = fxEvents.toList(),
+                                                trimStartRatio = 0f,
+                                                trimEndRatio = 1f,
+                                                fadeIn = trimFadeIn,
+                                                fadeOut = trimFadeOut,
+                                                outFile = outFile,
+                                                sourceSong = song,
+                                                stemMode = "Utuh",
+                                                ytm = app.ytm
+                                            )
+                                        }
+                                    }
+                                    exporting = false
+                                    res.onSuccess { saved ->
+                                        app.refreshLibraryFromDb()
+                                        app.showToast("Mix diekspor: ${File(saved.filePath).name}")
+                                    }.onFailure {
+                                        app.showToast("Gagal mengekspor WAV: ${it.message ?: "kesalahan"}")
+                                    }
+                                }
                             }
                         }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -216,8 +352,13 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Text("Simpan file", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (exporting) "Mengekspor..." else "Simpan file", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
+
+                Spacer(Modifier.width(4.dp))
+                StudioWindowCtrlBtn(Icons.Rounded.Remove, "Kecilkan", onMinimize)
+                StudioWindowCtrlBtn(if (isMaximized) Icons.Rounded.FilterNone else Icons.Rounded.CropSquare, "Ukuran", onMaximizeToggle)
+                StudioWindowCtrlBtn(Icons.Rounded.Close, "Tutup", onClose, isClose = true)
             }
         }
 
@@ -232,7 +373,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                 Text(song?.title ?: "Pilih lagu dari Beranda / Pustaka", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(song?.artistNames ?: "Siap dimixing di AuvaDesk Studio", color = Color(0xFF9096A0), fontSize = 11.5.sp, maxLines = 1)
             }
-            Text("${app.formatDuration(app.currentTimeSec)} / ${app.formatDuration(app.durationSec)}", color = Color(0xFFA8B0BC), fontSize = 12.sp)
+            StudioTimeLabel(app = app)
         }
 
         // ---- BODY BY ACTIVE TAB ----
@@ -242,39 +383,17 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                 Column(
                     modifier = Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0E1013)).border(1.dp, Color(0xFF1F2228), RoundedCornerShape(14.dp))
                 ) {
-                    // Lane 1: Lagu Waveform
+                    // Lane 1: Lagu Waveform (isolated leaf reading PlaybackClock)
                     Row(Modifier.fillMaxWidth().weight(1.6f)) {
                         Box(Modifier.width(74.dp).fillMaxHeight().background(Color(0xFF131519)).padding(10.dp)) {
                             Text("Lagu", color = Color(0xFFC8CDD6), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        Canvas(
+                        StudioWaveformLane(
+                            app = app,
+                            songId = song?.id,
+                            accent = pal.accent,
                             modifier = Modifier.weight(1f).fillMaxHeight()
-                                .pointerInput(Unit) {
-                                    detectTapGestures { off ->
-                                        if (size.width > 0 && app.durationSec > 0) app.seekTo((off.x / size.width) * app.durationSec)
-                                    }
-                                }
-                        ) {
-                            val bars = 120
-                            val bw = size.width / bars
-                            val midY = size.height * 0.5f
-                            val seed = (song?.id?.hashCode() ?: 42)
-                            for (i in 0 until bars) {
-                                val u = i.toFloat() / bars
-                                val amp = (0.25f + 0.65f * abs(sin(u * 26f + seed % 17) * sin(u * 9f + 1.3f))) * (size.height * 0.42f)
-                                val played = u <= progress
-                                drawLine(
-                                    color = if (played) pal.accent else Color(0xFF3E4450),
-                                    start = Offset(i * bw + bw * 0.5f, midY - amp),
-                                    end = Offset(i * bw + bw * 0.5f, midY + amp),
-                                    strokeWidth = (bw * 0.58f).coerceAtLeast(1.5f),
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                            // Playhead vertical line
-                            val px = size.width * progress
-                            drawLine(Color.White, Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
-                        }
+                        )
                     }
 
                     HorizontalDivider(color = Color(0xFF1E2127))
@@ -291,6 +410,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                 .pointerInput(Unit) {
                                     detectDragGestures { change, _ ->
                                         change.consume()
+                                        if (size.width <= 0 || size.height <= 0) return@detectDragGestures
                                         val rx = (change.position.x / size.width).coerceIn(0f, 1f)
                                         val ry = (1f - (change.position.y / size.height) * 2f).coerceIn(-1f, 1f)
                                         val nearest = filterPoints.indices.minByOrNull { abs(filterPoints[it].xRatio - rx) } ?: 0
@@ -301,19 +421,21 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                         ) {
                             val midY = size.height * 0.5f
                             drawLine(Color(0xFF23272F), Offset(0f, midY), Offset(size.width, midY), 1f)
-                            val path = Path()
+                            filterPath.rewind()
                             filterPoints.forEachIndexed { idx, pt ->
                                 val x = pt.xRatio * size.width
                                 val y = midY - pt.yNorm * (size.height * 0.42f)
-                                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                                if (idx == 0) filterPath.moveTo(x, y) else filterPath.lineTo(x, y)
                             }
-                            drawPath(path, Color(0xFF5FA8FF), style = Stroke(width = 2.4f, cap = StrokeCap.Round))
+                            drawPath(filterPath, Color(0xFF5FA8FF), style = Stroke(width = 2.4f, cap = StrokeCap.Round))
                             filterPoints.forEach { pt ->
                                 val x = pt.xRatio * size.width
                                 val y = midY - pt.yNorm * (size.height * 0.42f)
                                 drawCircle(Color.White, 4.5f, Offset(x, y))
                             }
-                            drawLine(Color.White.copy(alpha = 0.7f), Offset(size.width * progress, 0f), Offset(size.width * progress, size.height), 1.5f)
+                            val dur = app.playbackClock.durationSec
+                            val prog = if (dur > 1.0) (app.playbackClock.currentTimeSec / dur).toFloat().coerceIn(0f, 1f) else 0f
+                            drawLine(Color.White.copy(alpha = 0.7f), Offset(size.width * prog, 0f), Offset(size.width * prog, size.height), 1.5f)
                         }
                     }
 
@@ -326,7 +448,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                         }
                         Box(Modifier.weight(1f).fillMaxHeight().padding(vertical = 8.dp, horizontal = 4.dp)) {
                             if (fxEvents.isEmpty()) {
-                                Text("Tahan tombol efek atau klik Auto DJ untuk mengisi garis waktu", color = Color(0xFF4A505B), fontSize = 11.5.sp, modifier = Modifier.align(Alignment.Center))
+                                Text("Tahan tombol efek (atau Q..Y / A..H) atau klik Auto DJ untuk mengisi garis waktu", color = Color(0xFF4A505B), fontSize = 11.5.sp, modifier = Modifier.align(Alignment.Center))
                             } else {
                                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     fxEvents.takeLast(8).forEach { ev ->
@@ -343,7 +465,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                     }
                 }
 
-                // ---- BOTTOM 3 HARDWARE SKSL MODULES (exact ref_07_pengaturan.png!) ----
+                // ---- BOTTOM 3 HARDWARE SKSL MODULES ----
                 Row(modifier = Modifier.fillMaxWidth().height(292.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // MODULE 1: Turntable Deck with SKSL Cast-Aluminum Chassis + Platter Well + 96-dot Vinyl + Tonearm
                     Box(modifier = Modifier.weight(1.05f).fillMaxHeight()) {
@@ -355,7 +477,6 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                             wellRadiusRatio = 0.44f
                         )
                         Row(Modifier.fillMaxSize().padding(14.dp)) {
-                            // Left transport controls: Loop 4 (-/+), Rewind, Play/Pause
                             Column(
                                 modifier = Modifier.width(74.dp).fillMaxHeight(),
                                 verticalArrangement = Arrangement.SpaceBetween,
@@ -365,25 +486,34 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                     Box(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                                             .background(if (loopActive) pal.accent else Color(0xFF1F2227))
-                                            .clickable { loopActive = !loopActive }
+                                            .clickable {
+                                                loopActive = !loopActive
+                                                applyBeatLoop(loopActive, loopBeats)
+                                                app.showToast(if (loopActive) "Loop $loopBeats ketukan aktif" else "Loop dimatikan")
+                                            }
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center
-                                    ) { Text("Loop $loopBeats", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
+                                    ) { Text("Loop $loopBeats", color = if (loopActive) pal.onAccent else Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold) }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Box(
                                             Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1B1E23))
-                                                .clickable { loopBeats = (loopBeats / 2).coerceAtLeast(1) }.padding(vertical = 5.dp),
+                                                .clickable {
+                                                    loopBeats = (loopBeats / 2).coerceAtLeast(1)
+                                                    if (loopActive) applyBeatLoop(true, loopBeats)
+                                                }.padding(vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) { Text("-", color = Color.White, fontWeight = FontWeight.Bold) }
                                         Box(
                                             Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF1B1E23))
-                                                .clickable { loopBeats = (loopBeats * 2).coerceAtMost(16) }.padding(vertical = 5.dp),
+                                                .clickable {
+                                                    loopBeats = (loopBeats * 2).coerceAtMost(16)
+                                                    if (loopActive) applyBeatLoop(true, loopBeats)
+                                                }.padding(vertical = 5.dp),
                                             contentAlignment = Alignment.Center
                                         ) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
                                     }
                                 }
 
-                                // Recessed Rewind & Play hardware buttons
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Box(
                                         Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF121418)).border(1.dp, Color(0xFF2B2F36), CircleShape)
@@ -404,16 +534,26 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                 }
                             }
 
-                            // Photorealistic SKSL Vinyl Platter + Articulated Tonearm
+                            // Photorealistic SKSL 96-dot Vinyl Platter + Articulated Tonearm (0 recompositions/sec!)
                             StudioVinylDeck(
-                                angleRad = platterAngle,
-                                progressRatio = progress,
+                                angleProvider = { platter.angleRad },
+                                progressProvider = {
+                                    val dur = app.playbackClock.durationSec
+                                    if (dur > 1.0) ((app.playbackClock.currentTimeSec + platter.scratchOffsetSec) / dur).toFloat().coerceIn(0f, 1f) else 0f
+                                },
                                 isPlaying = app.isPlaying,
                                 coverBitmap = coverBitmap,
                                 accentColor = pal.accent,
-                                onScratchDelta = { delta ->
-                                    platterAngle += delta * 2.5f
-                                    if (app.durationSec > 1.0) app.seekTo((app.currentTimeSec + delta * 1.5).coerceIn(0.0, app.durationSec))
+                                onScratchDelta = { dAngle ->
+                                    platter.angleRad += dAngle
+                                    platter.scratchOffsetSec += dAngle * 0.85
+                                },
+                                onScratchEnd = {
+                                    val deltaSec = platter.scratchOffsetSec
+                                    platter.scratchOffsetSec = 0.0
+                                    if (abs(deltaSec) > 0.05 && app.playbackClock.durationSec > 1.0) {
+                                        app.seekTo((app.playbackClock.currentTimeSec + deltaSec).coerceIn(0.0, app.playbackClock.durationSec))
+                                    }
                                 },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                             )
@@ -437,7 +577,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Text("Tahan tombol untuk memakai efek", color = Color(0xFF7B818C), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                Text("Tahan tombol atau keyboard Q..Y / A..H", color = Color(0xFF7B818C), fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Box(
                                         Modifier.clip(RoundedCornerShape(9.dp))
@@ -453,7 +593,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                                 }
                                             }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) { Text("Auto DJ", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
+                                    ) { Text("Auto DJ", color = if (autoDjOn) pal.onAccent else Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold) }
                                     Box(
                                         Modifier.clip(RoundedCornerShape(9.dp))
                                             .background(if (recording) Color(0xFFDC2626) else Color(0xFF202329))
@@ -481,19 +621,17 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                                         .border(1.dp, if (lit) Color(pad.colorHex) else Color(0xFF262A31), RoundedCornerShape(10.dp))
                                                         .pointerInput(pad.id) {
                                                             detectTapGestures(onPress = {
+                                                                val dur = app.playbackClock.durationSec
+                                                                val startP = if (dur > 1.0) (app.playbackClock.currentTimeSec / dur).toFloat().coerceIn(0f, 1f) else 0f
                                                                 activeFxId = pad.id
-                                                                val startP = progress
-                                                                // Apply real live audio DSP effect while pressed!
-                                                                when (pad.id) {
-                                                                    "reverb", "echo", "echo_out" -> app.updateSettings { it.copy(eq = it.eq.copy(roomWet = 0.50f)) }
-                                                                    "bitcrush", "radio" -> app.updateSettings { it.copy(eq = it.eq.copy(soundStyle = "lofi")) }
-                                                                    "half_time", "tape_stop" -> app.updateSettings { it.copy(eq = it.eq.copy(playbackRate = 0.65f)) }
-                                                                }
-                                                                tryAwaitRelease()
-                                                                activeFxId = null
-                                                                app.updateSettings { it.copy(eq = it.eq.copy(roomWet = 0f, soundStyle = "asli", playbackRate = 1.0f + tempoPct / 100f)) }
-                                                                if (recording) {
-                                                                    fxEvents.add(DjStudioEngine.TimelineFxEvent("ev_${System.currentTimeMillis()}", pad.id, pad.label, startP, (startP + 0.08f).coerceAtMost(1f), pad.colorHex))
+                                                                try {
+                                                                    tryAwaitRelease()
+                                                                } finally {
+                                                                    if (activeFxId == pad.id) activeFxId = null
+                                                                    if (latestRecording) {
+                                                                        val endP = if (dur > 1.0) (app.playbackClock.currentTimeSec / dur).toFloat().coerceIn(startP + 0.03f, 1f) else (startP + 0.08f).coerceAtMost(1f)
+                                                                        fxEvents.add(DjStudioEngine.TimelineFxEvent("ev_${System.currentTimeMillis()}", pad.id, pad.label, startP, endP, pad.colorHex))
+                                                                    }
                                                                 }
                                                             })
                                                         }
@@ -521,8 +659,9 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                                     .background(Color(0xFF15171B)).border(1.5.dp, if (savedSec != null) cueColors[i] else Color(0xFF282C34), RoundedCornerShape(12.dp))
                                                     .clickable {
                                                         if (savedSec == null) {
-                                                            hotCues[i] = app.currentTimeSec
-                                                            app.showToast("Hot Cue ${i + 1} disetel di ${app.formatDuration(app.currentTimeSec)}")
+                                                            val t = app.playbackClock.currentTimeSec
+                                                            hotCues[i] = t
+                                                            app.showToast("Hot Cue ${i + 1} disetel di ${app.formatDuration(t)}")
                                                         } else {
                                                             app.seekTo(savedSec)
                                                         }
@@ -562,14 +701,12 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                     Box(modifier = Modifier.weight(1.05f).fillMaxHeight()) {
                         StudioMetalChassis(modifier = Modifier.fillMaxSize(), cornerRadiusPx = 18f, isDark = true)
                         Row(Modifier.fillMaxSize().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            // Big Filter Knob
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.width(96.dp)) {
                                 StudioMetalKnob(value = filterVal, accentColor = Color(0xFF34D399), onValueChange = { filterVal = it }, modifier = Modifier.size(92.dp))
                                 Spacer(Modifier.height(6.dp))
                                 Text("Filter", color = Color(0xFFA0A6B0), fontSize = 11.5.sp)
                             }
 
-                            // 2x2 EQ/Gain Knobs: High, Mid / Low, Gain
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                     LabeledSmallKnob("High", highVal, pal.accent) { v ->
@@ -584,7 +721,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                         midVal = v
                                         app.updateSettings { s ->
                                             val b = s.eq.bands.toMutableList()
-                                            b[4] = v * 9f; b[5] = v * 9f; b[6] = v * 9f
+                                            b[3] = v * 9f; b[4] = v * 9f; b[5] = v * 9f; b[6] = v * 9f
                                             s.copy(eq = s.eq.copy(enabled = true, bands = b))
                                         }
                                     }
@@ -605,7 +742,7 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                 }
                             }
 
-                            // Right Column: Key lock + Nada (- 0 +) + Calibrated Vertical Tempo Fader
+                            // Right Column: Key lock + Nada (- 0 +) + Calibrated Vertical Tempo Fader (double-click resets to 0%)
                             Column(
                                 modifier = Modifier.width(74.dp).fillMaxHeight(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -625,45 +762,47 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text("-", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
                                             pitchSemi = (pitchSemi - 1).coerceIn(-6, 6)
-                                            app.updateSettings { it.copy(eq = it.eq.copy(pitchSemitones = pitchSemi)) }
+                                            keyLock = false
+                                            app.updateSettings { it.copy(eq = it.eq.copy(pitchSemitones = pitchSemi, preservesPitch = false)) }
                                         }.padding(4.dp))
                                         Text("$pitchSemi", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         Text("+", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
                                             pitchSemi = (pitchSemi + 1).coerceIn(-6, 6)
-                                            app.updateSettings { it.copy(eq = it.eq.copy(pitchSemitones = pitchSemi)) }
+                                            keyLock = false
+                                            app.updateSettings { it.copy(eq = it.eq.copy(pitchSemitones = pitchSemi, preservesPitch = false)) }
                                         }.padding(4.dp))
                                     }
                                     Text("Nada", color = Color(0xFF8C929C), fontSize = 10.sp)
                                 }
 
-                                // Vertical Tempo Fader
                                 Canvas(
                                     modifier = Modifier.width(42.dp).weight(1f).padding(vertical = 4.dp)
                                         .pointerInput(Unit) {
+                                            detectTapGestures(onDoubleTap = { tempoPct = 0f })
+                                        }
+                                        .pointerInput(Unit) {
                                             detectDragGestures { change, _ ->
                                                 change.consume()
-                                                val norm = ((change.position.y / size.height) * 2f - 1f).coerceIn(-1f, 1f)
-                                                tempoPct = (norm * 20f).roundToInt().toFloat()
-                                                app.updateSettings { it.copy(eq = it.eq.copy(playbackRate = (1f + tempoPct / 100f).coerceIn(0.75f, 1.35f))) }
+                                                if (size.height > 0) {
+                                                    val norm = ((change.position.y / size.height) * 2f - 1f).coerceIn(-1f, 1f)
+                                                    tempoPct = (norm * 20f).roundToInt().toFloat()
+                                                }
                                             }
                                         }
                                 ) {
                                     val cx = size.width * 0.5f
-                                    // Calibration ticks
                                     for (i in 0..10) {
                                         val y = size.height * (i / 10f)
                                         drawLine(Color(0xFF3E4450), Offset(cx - 14f, y), Offset(cx - 7f, y), 1.2f)
                                         drawLine(Color(0xFF3E4450), Offset(cx + 7f, y), Offset(cx + 14f, y), 1.2f)
                                     }
-                                    // Fader groove
                                     drawLine(Color(0xFF050608), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 4f, cap = StrokeCap.Round)
-                                    // Metallic fader cap
                                     val fy = size.height * (0.5f + tempoPct / 40f).coerceIn(0.06f, 0.94f)
                                     drawRoundRect(
                                         color = Color(0xFF303540),
                                         topLeft = Offset(cx - 16f, fy - 9f),
-                                        size = androidx.compose.ui.geometry.Size(32f, 18f),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+                                        size = Size(32f, 18f),
+                                        cornerRadius = CornerRadius(4f, 4f)
                                     )
                                     drawLine(Color.White, Offset(cx - 12f, fy), Offset(cx + 12f, fy), strokeWidth = 2f)
                                 }
@@ -675,9 +814,29 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
             }
 
             "dual" -> {
-                // ---- DUAL-DECK AUTOMIX (Sisi A & Sisi B + Crossfader + 7 Transitions) ----
+                // ---- DUAL-DECK AUTOMIX (Sisi A & Sisi B + Track Picker + Smooth Crossfade Transition) ----
+                val candidates = remember(app.queue.size, app.likedSongs.size, song?.id) {
+                    (app.queue.toList() + app.likedSongs).distinctBy { it.id }.filter { it.id != song?.id }.take(15)
+                }
                 Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF121418)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("Meja DJ Dua Lagu & Automix (7 Transisi)", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Meja DJ Dua Lagu & Automix (7 Transisi)", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Box {
+                            OutlinedButton(onClick = { deckBPickerOpen = true }) { Text("Pilih Lagu Sisi B") }
+                            DropdownMenu(expanded = deckBPickerOpen, onDismissRequest = { deckBPickerOpen = false }) {
+                                if (candidates.isEmpty()) {
+                                    DropdownMenuItem(text = { Text("Belum ada lagu lain di antrean/suka") }, onClick = { deckBPickerOpen = false })
+                                } else {
+                                    candidates.forEach { cand ->
+                                        DropdownMenuItem(
+                                            text = { Text("${cand.title} - ${cand.artistNames}", maxLines = 1) },
+                                            onClick = { deckBSong = cand; deckBPickerOpen = false }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         DeckCard("Sisi A", song, pal.accent, Modifier.weight(1f)) { song?.let { app.playSong(it) } }
                         DeckCard("Sisi B", deckBSong, Color(0xFF34D399), Modifier.weight(1f)) { deckBSong?.let { app.playSong(it) } }
@@ -699,24 +858,41 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                         Slider(value = crossfader, onValueChange = { crossfader = it }, modifier = Modifier.weight(1f))
                         Text("Sisi B", color = Color(0xFF34D399), fontWeight = FontWeight.Bold)
                         Button(
+                            enabled = deckBSong != null && !automixBusy,
                             onClick = {
-                                if (deckBSong != null) {
-                                    app.playSong(deckBSong!!)
-                                    app.showToast("Automix ($automixTransition) -> ${deckBSong!!.title}")
+                                val nextSong = deckBSong ?: return@Button
+                                automixBusy = true
+                                scope.launch {
+                                    // Smooth real audio crossfade ramp matching selected transition
+                                    if (automixTransition == "Echo") app.audio.studioActiveFx = "echo_out"
+                                    else if (automixTransition == "Rem") app.audio.studioActiveFx = "tape_stop"
+                                    val steps = if (automixTransition == "Potong") 1 else 14
+                                    for (i in steps downTo 0) {
+                                        app.audio.fadeMultiplier = (i.toFloat() / steps).coerceIn(0.05f, 1f)
+                                        crossfader = 1f - (i.toFloat() / steps)
+                                        delay(95L)
+                                    }
+                                    app.audio.studioActiveFx = null
+                                    app.playSong(nextSong)
+                                    for (i in 1..steps) {
+                                        app.audio.fadeMultiplier = (i.toFloat() / steps).coerceIn(0.05f, 1f)
+                                        delay(80L)
+                                    }
+                                    app.audio.fadeMultiplier = 1f
+                                    automixBusy = false
+                                    app.showToast("Automix ($automixTransition) selesai -> ${nextSong.title}")
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                        ) { Text("Mulai Transisi", fontWeight = FontWeight.Bold) }
+                        ) { Text(if (automixBusy) "Transisi..." else "Mulai Transisi", fontWeight = FontWeight.Bold) }
                     }
                 }
             }
 
             "video" -> {
-                // ---- VIDEO LIRIK STUDIO (9 styles x 7 video FX x 6 palettes x 15/30/60s) ----
                 Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF121418)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Studio Video Lirik", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        // Preview viewport
                         Box(
                             Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(Color(0xFF07090C)).padding(20.dp),
                             contentAlignment = Alignment.Center
@@ -730,7 +906,6 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                 Text(song?.artistNames ?: "AuvaDesk Studio", color = Color(0xFF9EA5B0), fontSize = 14.sp)
                             }
                         }
-                        // Controls
                         Column(Modifier.width(340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Durasi potongan", color = Color(0xFFA0A6B0), fontSize = 12.sp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -761,12 +936,15 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                                             Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (clipFx == fx) pal.accent else Color(0xFF1E2229))
                                                 .clickable { clipFx = fx }.padding(vertical = 6.dp),
                                             contentAlignment = Alignment.Center
-                                        ) { Text(fx, color = Color.White, fontSize = 10.5.sp) }
+                                        ) { Text(fx, color = if (clipFx == fx) pal.onAccent else Color.White, fontSize = 10.5.sp) }
                                     }
                                 }
                             }
                             Button(
-                                onClick = { app.lyricCardModalOpen = true },
+                                onClick = {
+                                    app.lyricCardInitialLines = app.currentLyrics?.synced?.take(4)?.map { it.text }.orEmpty()
+                                    app.lyricCardModalOpen = true
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Ekspor Kartu / Poster Lirik", fontWeight = FontWeight.Bold) }
@@ -776,26 +954,37 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
             }
 
             "mixes" -> {
-                // ---- MIX TERSIMPAN ----
+                // ---- MIX TERSIMPAN (Play directly + delete both DB & .wav file!) ----
                 Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF121418)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Mix tersimpan (${app.savedMixes.size})", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     if (app.savedMixes.isEmpty()) {
-                        Text("Belum ada mix. Tekan Simpan file untuk mengekspor hasil mix ke .WAV.", color = Color(0xFF8C929C))
+                        Text("Belum ada mix. Tekan Simpan file atau Potong .WAV untuk menyimpan hasil mix.", color = Color(0xFF8C929C))
                     } else {
-                        app.savedMixes.forEach { mix ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1D23)).padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(mix.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text("${mix.songTitles.joinToString(" + ")} • ${mix.durationSec} dtk • ${mix.filePath}", color = Color(0xFF8C929C), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            app.savedMixes.forEach { mix ->
+                                Row(
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1D23)).padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(mix.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text("${mix.songTitles.joinToString(" + ")} • ${mix.durationSec} dtk • ${mix.filePath}", color = Color(0xFF8C929C), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    TextButton(onClick = {
+                                        val f = File(mix.filePath)
+                                        if (f.exists()) {
+                                            app.playSong(Song(id = mix.id, title = mix.name, artistNames = "AuvaDesk Studio Mix", durationSec = mix.durationSec, localPath = f.absolutePath))
+                                        } else {
+                                            app.showToast("File WAV tidak ditemukan di disk")
+                                        }
+                                    }) { Text("Putar", color = pal.accent, fontWeight = FontWeight.Bold) }
+                                    TextButton(onClick = {
+                                        app.dj.deleteSavedMix(mix)
+                                        app.refreshLibraryFromDb()
+                                        app.showToast("Mix dihapus")
+                                    }) { Text("Hapus", color = Color(0xFFF87171)) }
                                 }
-                                TextButton(onClick = {
-                                    val updated = app.savedMixes.filterNot { it.id == mix.id }
-                                    app.db.saveSavedMixes(updated)
-                                    app.refreshLibraryFromDb()
-                                }) { Text("Hapus", color = Color(0xFFF87171)) }
                             }
                         }
                     }
@@ -803,10 +992,14 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
             }
 
             "trim" -> {
-                // ---- POTONG .WAV EDITOR ----
+                // ---- POTONG .WAV EDITOR (REAL AUDIO DECODE + ASYNC EXPORT!) ----
                 Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF121418)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("Editor Potong Lagu (.WAV)", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Text("Mulai: ${(trimStart * 100).roundToInt()}%  •  Akhir: ${(trimEnd * 100).roundToInt()}%", color = Color(0xFFA0A6B0))
+                    val totalDur = (song?.durationSec ?: app.playbackClock.durationSec.toInt()).coerceAtLeast(1)
+                    Text(
+                        "Mulai: ${(trimStart * 100).roundToInt()}% (${app.formatDuration(totalDur * trimStart.toDouble())})  •  Akhir: ${(trimEnd * 100).roundToInt()}% (${app.formatDuration(totalDur * trimEnd.toDouble())})",
+                        color = Color(0xFFA0A6B0)
+                    )
                     Slider(value = trimStart, onValueChange = { trimStart = it.coerceAtMost(trimEnd - 0.05f) })
                     Slider(value = trimEnd, onValueChange = { trimEnd = it.coerceAtLeast(trimStart + 0.05f) })
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -826,22 +1019,39 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
                         }
                     }
                     Button(
+                        enabled = !exporting,
                         onClick = {
-                            val saved = app.dj.exportMixWav(
-                                mixName = "${song?.title ?: "Potongan"}_${trimStem}",
-                                songTitles = listOfNotNull(song?.title),
-                                durationSec = song?.durationSec ?: 60,
-                                fxEvents = emptyList(),
-                                trimStartRatio = trimStart,
-                                trimEndRatio = trimEnd,
-                                fadeIn = trimFadeIn,
-                                fadeOut = trimFadeOut
-                            )
-                            app.refreshLibraryFromDb()
-                            app.showToast("Potongan disimpan ke ${saved.filePath}")
+                            exporting = true
+                            app.showToast("Memotong audio nyata ke .WAV...")
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        app.dj.exportMixWav(
+                                            mixName = "${song?.title ?: "Potongan"}_$trimStem",
+                                            songTitles = listOfNotNull(song?.title),
+                                            durationSec = song?.durationSec ?: 60,
+                                            fxEvents = emptyList(),
+                                            trimStartRatio = trimStart,
+                                            trimEndRatio = trimEnd,
+                                            fadeIn = trimFadeIn,
+                                            fadeOut = trimFadeOut,
+                                            sourceSong = song,
+                                            stemMode = trimStem,
+                                            ytm = app.ytm
+                                        )
+                                    }
+                                }
+                                exporting = false
+                                res.onSuccess { saved ->
+                                    app.refreshLibraryFromDb()
+                                    app.showToast("Potongan disimpan ke ${File(saved.filePath).name}")
+                                }.onFailure {
+                                    app.showToast("Gagal memotong WAV: ${it.message ?: "kesalahan"}")
+                                }
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                    ) { Text("Ekspor Potongan .WAV", fontWeight = FontWeight.Bold) }
+                    ) { Text(if (exporting) "Memproses .WAV..." else "Ekspor Potongan .WAV", fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -849,7 +1059,86 @@ fun StudioScreen(app: AppController, initialTab: String = "single") {
 }
 
 @Composable
-private fun DeckCard(label: String, song: com.auvadesk.core.Song?, accent: Color, modifier: Modifier, onPlay: () -> Unit) {
+private fun StudioBeatIndicator(app: AppController, bpm: Float, accent: Color) {
+    val activeBeat = ((app.playbackClock.currentTimeSec * (bpm / 60.0)).toInt()) % 4
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (b in 0..3) {
+            Box(
+                Modifier.width(if (b == activeBeat && app.isPlaying) 14.dp else 10.dp).height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (b == activeBeat && app.isPlaying) accent else Color(0xFF343840))
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioTimeLabel(app: AppController) {
+    val cur = app.playbackClock.currentTimeSec
+    val dur = app.playbackClock.durationSec
+    Text("${app.formatDuration(cur)} / ${app.formatDuration(dur)}", color = Color(0xFFA8B0BC), fontSize = 12.sp)
+}
+
+@Composable
+private fun StudioWaveformLane(app: AppController, songId: String?, accent: Color, modifier: Modifier) {
+    val cur = app.playbackClock.currentTimeSec
+    val dur = app.playbackClock.durationSec
+    val progress = if (dur > 1.0) (cur / dur).toFloat().coerceIn(0f, 1f) else 0f
+    val seed = remember(songId) { songId?.hashCode() ?: 42 }
+
+    Canvas(
+        modifier = modifier.pointerInput(Unit) {
+            detectTapGestures { off ->
+                val d = app.playbackClock.durationSec
+                if (size.width > 0 && d > 0) app.seekTo((off.x / size.width) * d)
+            }
+        }
+    ) {
+        val bars = 120
+        val bw = size.width / bars
+        val midY = size.height * 0.5f
+        for (i in 0 until bars) {
+            val u = i.toFloat() / bars
+            val amp = (0.25f + 0.65f * abs(sin(u * 26f + seed % 17) * sin(u * 9f + 1.3f))) * (size.height * 0.42f)
+            val played = u <= progress
+            drawLine(
+                color = if (played) accent else Color(0xFF3E4450),
+                start = Offset(i * bw + bw * 0.5f, midY - amp),
+                end = Offset(i * bw + bw * 0.5f, midY + amp),
+                strokeWidth = (bw * 0.58f).coerceAtLeast(1.5f),
+                cap = StrokeCap.Round
+            )
+        }
+        val px = size.width * progress
+        drawLine(Color.White, Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun StudioWindowCtrlBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit, isClose: Boolean = false) {
+    var hovered by remember { mutableStateOf(false) }
+    val bg = when {
+        hovered && isClose -> Color(0xFFD93848)
+        hovered -> Color(0xFF282C34)
+        else -> Color(0xFF1A1C20)
+    }
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .onPointerEvent(PointerEventType.Enter) { hovered = true }
+            .onPointerEvent(PointerEventType.Exit) { hovered = false }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, desc, tint = Color.White, modifier = Modifier.size(14.dp))
+    }
+}
+
+@Composable
+private fun DeckCard(label: String, song: Song?, accent: Color, modifier: Modifier, onPlay: () -> Unit) {
     Column(modifier.fillMaxHeight().clip(RoundedCornerShape(16.dp)).background(Color(0xFF181B21)).padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -859,7 +1148,7 @@ private fun DeckCard(label: String, song: com.auvadesk.core.Song?, accent: Color
                 Text(song?.artistNames ?: "Pilih lagu", color = Color(0xFF9096A0), fontSize = 12.sp, maxLines = 1)
             }
         }
-        Button(onClick = onPlay, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
+        Button(onClick = onPlay, enabled = song != null, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black)) {
             Text("Putar $label", fontWeight = FontWeight.Bold)
         }
     }

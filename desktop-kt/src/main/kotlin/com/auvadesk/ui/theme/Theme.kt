@@ -1,27 +1,29 @@
 package com.auvadesk.ui.theme
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import com.auvadesk.core.AppSettings
+import com.auvadesk.state.AppController
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Dynamic CoverPalette + AuvaDesk Typography & Theme matching reference screenshots 1:1.
- * Notice in ref_10_kamu_real.png, ref_11_pengaturan_real.png, ref_12_eq_real.png:
- *  - Cards have ZERO harsh gray borders, deep cover-tinted translucent fills!
- *  - Crisp pure-white active pills (#FFFFFF with #0B0D0F dark ink).
- *  - Clean bold display headings (Selamat sore, Kamu, Pustaka, Suara, Pengaturan).
+ * Dynamic CoverPalette + AuvaDesk Typography & Theme for Dark, OLED Black, and Light Liquid Glass modes.
+ * Complete Material3 ColorScheme prevents default purple/lavender fallback on OutlinedTextField, Switch,
+ * DropdownMenu, AlertDialog, Slider, and Checkbox across every theme.
  */
 @Immutable
 data class AuvaPalette(
@@ -30,6 +32,8 @@ data class AuvaPalette(
     val bgElevated: Color,
     val cardSurface: Color,
     val cardSurfaceHover: Color,
+    val chipBg: Color,
+    val subtleBg: Color,
     val glassTone: Color,
     val textPrimary: Color,
     val textSecondary: Color,
@@ -37,17 +41,21 @@ data class AuvaPalette(
     val activePillBg: Color,
     val activePillInk: Color,
     val accent: Color,
+    val onAccent: Color,
     val skyBlue: Color = Color(0xFF90C4FF),
-    val divider: Color
+    val divider: Color,
+    val outline: Color
 )
 
 val LocalAuvaPalette = compositionLocalOf {
     AuvaPalette(
         isDark = true,
         bgBase = Color(0xFF040D10),
-        bgElevated = Color(0xFF081B1E),
+        bgElevated = Color(0xFF0B1C20),
         cardSurface = Color(0xD90A2225),
         cardSurfaceHover = Color(0xE6102E32),
+        chipBg = Color(0x18FFFFFF),
+        subtleBg = Color(0x10FFFFFF),
         glassTone = Color(0xFF28606E),
         textPrimary = Color(0xFFF6F8FA),
         textSecondary = Color(0xB8E6EEF2),
@@ -55,7 +63,9 @@ val LocalAuvaPalette = compositionLocalOf {
         activePillBg = Color(0xFFFFFFFF),
         activePillInk = Color(0xFF0A0D10),
         accent = Color(0xFF3E90A8),
-        divider = Color(0x14FFFFFF)
+        onAccent = Color(0xFF050A0C),
+        divider = Color(0x16FFFFFF),
+        outline = Color(0x2EFFFFFF)
     )
 }
 
@@ -67,21 +77,28 @@ fun buildAuvaPalette(
 ): AuvaPalette {
     val isLight = settings.themeMode == "light"
     val isOled = settings.themeMode == "black"
+    val onAccent = if (accent.luminance() > 0.45f) Color(0xFF0A0D10) else Color.White
+
     return if (isLight) {
         AuvaPalette(
             isDark = false,
             bgBase = Color(0xFFF1F4F7),
             bgElevated = Color(0xFFFFFFFF),
-            cardSurface = Color(0xEBFFFFFF),
-            cardSurfaceHover = Color(0xFFF6F8FA),
+            cardSurface = Color(0xF0FFFFFF),
+            cardSurfaceHover = Color(0xFFE6ECF2),
+            chipBg = Color(0x140C1520),
+            subtleBg = Color(0x0D0C1520),
             glassTone = dominant,
             textPrimary = Color(0xFF0C1116),
-            textSecondary = Color(0xB018222C),
-            textMuted = Color(0x7A283542),
+            textSecondary = Color(0xB818222C),
+            textMuted = Color(0x82283542),
             activePillBg = Color(0xFF11161C),
             activePillInk = Color(0xFFFFFFFF),
             accent = accent,
-            divider = Color(0x18000000)
+            onAccent = onAccent,
+            skyBlue = Color(0xFF1D6FD8),
+            divider = Color(0x1A000000),
+            outline = Color(0x2E0C1520)
         )
     } else {
         val base = if (isOled) Color(0xFF000000) else Color(
@@ -91,15 +108,16 @@ fun buildAuvaPalette(
             alpha = 1f
         )
         val card = if (isOled) Color(0xE60B0C0E) else mutedSurface
+        val elevatedOpaque = if (isOled) Color(0xFF111317) else Color(
+            (card.red * 1.10f + 0.02f).coerceAtMost(0.24f),
+            (card.green * 1.10f + 0.02f).coerceAtMost(0.27f),
+            (card.blue * 1.10f + 0.02f).coerceAtMost(0.30f),
+            1f
+        )
         AuvaPalette(
             isDark = true,
             bgBase = base,
-            bgElevated = if (isOled) Color(0xFF101215) else Color(
-                (card.red * 1.15f).coerceAtMost(0.28f),
-                (card.green * 1.15f).coerceAtMost(0.32f),
-                (card.blue * 1.15f).coerceAtMost(0.34f),
-                0.92f
-            ),
+            bgElevated = elevatedOpaque,
             cardSurface = card,
             cardSurfaceHover = Color(
                 (card.red + 0.04f).coerceAtMost(0.34f),
@@ -107,14 +125,19 @@ fun buildAuvaPalette(
                 (card.blue + 0.04f).coerceAtMost(0.40f),
                 0.94f
             ),
+            chipBg = Color(0x1AFFFFFF),
+            subtleBg = Color(0x10FFFFFF),
             glassTone = dominant,
             textPrimary = Color(0xFFF7F9FB),
             textSecondary = Color(0xBCE4EDF2),
-            textMuted = Color(0x80C0D2DC),
+            textMuted = Color(0x85C0D2DC),
             activePillBg = Color(0xFFFFFFFF),
             activePillInk = Color(0xFF090C0F),
             accent = accent,
-            divider = Color(0x16FFFFFF)
+            onAccent = onAccent,
+            skyBlue = Color(0xFF90C4FF),
+            divider = Color(0x18FFFFFF),
+            outline = Color(0x2EFFFFFF)
         )
     }
 }
@@ -127,45 +150,149 @@ fun AuvaDeskTheme(
     mutedSurface: Color,
     content: @Composable () -> Unit
 ) {
-    val palette = remember(settings.themeMode, settings.accentPreset, settings.customAccentHex, settings.followCoverColor, dominant, accent, mutedSurface) {
+    val palette = remember(
+        settings.themeMode, settings.accentPreset, settings.customAccentHex,
+        settings.followCoverColor, dominant, accent, mutedSurface
+    ) {
         buildAuvaPalette(settings, dominant, accent, mutedSurface)
     }
-    val wBoost = if (settings.boldText) FontWeight.SemiBold else FontWeight.Normal
-    val fontFamily = FontFamily.SansSerif
-    val typography = Typography(
-        displayLarge = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 62.sp, lineHeight = 64.sp, letterSpacing = (-1.5).sp),
-        displayMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Bold, fontSize = 42.sp, lineHeight = 46.sp, letterSpacing = (-1.0).sp),
-        headlineLarge = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.6).sp),
-        headlineMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp),
-        titleLarge = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
-        titleMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
-        bodyLarge = TextStyle(fontFamily = fontFamily, fontWeight = wBoost, fontSize = 14.sp, lineHeight = 20.sp),
-        bodyMedium = TextStyle(fontFamily = fontFamily, fontWeight = wBoost, fontSize = 13.sp, lineHeight = 18.sp),
-        labelMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
-        labelSmall = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp)
-    )
-    val scheme = if (palette.isDark) {
-        darkColorScheme(
-            primary = palette.accent,
-            background = palette.bgBase,
-            surface = palette.cardSurface,
-            onPrimary = Color.Black,
-            onBackground = palette.textPrimary,
-            onSurface = palette.textPrimary
-        )
-    } else {
-        lightColorScheme(
-            primary = palette.accent,
-            background = palette.bgBase,
-            surface = palette.cardSurface,
-            onPrimary = Color.White,
-            onBackground = palette.textPrimary,
-            onSurface = palette.textPrimary
+    val typography = remember(settings.boldText) {
+        val wBoost = if (settings.boldText) FontWeight.SemiBold else FontWeight.Normal
+        val fontFamily = FontFamily.SansSerif
+        Typography(
+            displayLarge = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 62.sp, lineHeight = 64.sp, letterSpacing = (-1.5).sp),
+            displayMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Bold, fontSize = 42.sp, lineHeight = 46.sp, letterSpacing = (-1.0).sp),
+            headlineLarge = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-0.6).sp),
+            headlineMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp),
+            titleLarge = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
+            titleMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+            bodyLarge = TextStyle(fontFamily = fontFamily, fontWeight = wBoost, fontSize = 14.sp, lineHeight = 20.sp),
+            bodyMedium = TextStyle(fontFamily = fontFamily, fontWeight = wBoost, fontSize = 13.sp, lineHeight = 18.sp),
+            labelMedium = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
+            labelSmall = TextStyle(fontFamily = fontFamily, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp)
         )
     }
+    val scheme = remember(palette) {
+        if (palette.isDark) {
+            darkColorScheme(
+                primary = palette.accent,
+                onPrimary = palette.onAccent,
+                primaryContainer = palette.accent.copy(alpha = 0.24f),
+                onPrimaryContainer = palette.textPrimary,
+                secondary = palette.skyBlue,
+                onSecondary = Color(0xFF061018),
+                secondaryContainer = palette.chipBg,
+                onSecondaryContainer = palette.textPrimary,
+                background = palette.bgBase,
+                onBackground = palette.textPrimary,
+                surface = palette.bgElevated,
+                onSurface = palette.textPrimary,
+                surfaceVariant = palette.cardSurfaceHover,
+                onSurfaceVariant = palette.textSecondary,
+                surfaceContainerLowest = palette.bgBase,
+                surfaceContainerLow = palette.bgElevated,
+                surfaceContainer = palette.bgElevated,
+                surfaceContainerHigh = palette.cardSurfaceHover,
+                surfaceContainerHighest = palette.cardSurfaceHover,
+                outline = palette.outline,
+                outlineVariant = palette.divider,
+                error = Color(0xFFEF4444),
+                onError = Color.White
+            )
+        } else {
+            lightColorScheme(
+                primary = palette.accent,
+                onPrimary = palette.onAccent,
+                primaryContainer = palette.accent.copy(alpha = 0.16f),
+                onPrimaryContainer = palette.textPrimary,
+                secondary = palette.skyBlue,
+                onSecondary = Color.White,
+                secondaryContainer = palette.chipBg,
+                onSecondaryContainer = palette.textPrimary,
+                background = palette.bgBase,
+                onBackground = palette.textPrimary,
+                surface = palette.bgElevated,
+                onSurface = palette.textPrimary,
+                surfaceVariant = Color(0xFFE7EDF3),
+                onSurfaceVariant = palette.textSecondary,
+                surfaceContainerLowest = Color.White,
+                surfaceContainerLow = Color(0xFFF8FAFC),
+                surfaceContainer = Color(0xFFF2F5F9),
+                surfaceContainerHigh = Color(0xFFEDF1F6),
+                surfaceContainerHighest = Color(0xFFE5EBF2),
+                outline = palette.outline,
+                outlineVariant = palette.divider,
+                error = Color(0xFFDC2626),
+                onError = Color.White
+            )
+        }
+    }
 
-    CompositionLocalProvider(LocalAuvaPalette provides palette) {
+    val baseDensity = LocalDensity.current
+    val scale = settings.displayScale.coerceIn(0.85f, 1.2f)
+    val scaledDensity = remember(baseDensity, scale) {
+        Density(baseDensity.density * scale, baseDensity.fontScale)
+    }
+
+    CompositionLocalProvider(
+        LocalAuvaPalette provides palette,
+        LocalDensity provides scaledDensity
+    ) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+    }
+}
+
+/**
+ * Shared Liquid Glass themed Material3 Switch colors (dark & light safe, zero default purple).
+ */
+@Composable
+fun auvaSwitchColors(pal: AuvaPalette = LocalAuvaPalette.current): SwitchColors = SwitchDefaults.colors(
+    checkedThumbColor = pal.onAccent,
+    checkedTrackColor = pal.accent,
+    checkedBorderColor = Color.Transparent,
+    uncheckedThumbColor = pal.textSecondary,
+    uncheckedTrackColor = pal.chipBg,
+    uncheckedBorderColor = pal.outline
+)
+
+/**
+ * Shared Liquid Glass themed Material3 OutlinedTextField colors.
+ */
+@Composable
+fun auvaTextFieldColors(pal: AuvaPalette = LocalAuvaPalette.current): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = pal.textPrimary,
+    unfocusedTextColor = pal.textPrimary,
+    cursorColor = pal.accent,
+    focusedBorderColor = pal.accent,
+    unfocusedBorderColor = pal.outline,
+    focusedContainerColor = pal.subtleBg,
+    unfocusedContainerColor = pal.subtleBg,
+    focusedLabelColor = pal.accent,
+    unfocusedLabelColor = pal.textSecondary,
+    focusedPlaceholderColor = pal.textMuted,
+    unfocusedPlaceholderColor = pal.textMuted
+)
+
+/**
+ * Marks any TextField / BasicTextField as active text input while focused so global
+ * single-key shortcuts (Space, P, L, Q, C, etc.) never hijack user typing!
+ */
+fun Modifier.trackTextInputFocus(app: AppController): Modifier = composed {
+    var wasFocused by remember { mutableStateOf(false) }
+    DisposableEffect(app) {
+        onDispose {
+            if (wasFocused) {
+                app.focusedTextInputs = (app.focusedTextInputs - 1).coerceAtLeast(0)
+                wasFocused = false
+            }
+        }
+    }
+    this.onFocusChanged { state ->
+        val now = state.isFocused
+        if (now != wasFocused) {
+            wasFocused = now
+            app.focusedTextInputs = (app.focusedTextInputs + if (now) 1 else -1).coerceAtLeast(0)
+        }
     }
 }
 

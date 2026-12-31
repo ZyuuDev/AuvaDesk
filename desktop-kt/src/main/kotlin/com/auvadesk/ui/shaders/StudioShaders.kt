@@ -2,6 +2,7 @@ package com.auvadesk.ui.shaders
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,11 +26,11 @@ import org.jetbrains.skia.Surface
 import kotlin.math.*
 
 /**
- * Photorealistic Skia SKSL GPU Shaders for AuvaDesk Studio (matching ref_07_pengaturan.png):
- *  1. Cast-aluminum micro-grain chassis + circular platter well (`uWell`)
+ * Photorealistic Skia SKSL GPU Shaders for AuvaDesk Studio:
+ *  1. Cast-aluminum micro-grain chassis + circular platter well (`uWell`), cached into an offscreen Skia Image
  *  2. 96-dot strobe rim + twin-fan anisotropic lacquer vinyl platter + white cue tape + album label + spindle pin
  *  3. Articulated metallic 3D-shaded tonearm (counterweight, tapered tube, angled headshell with screws, pivot bearing)
- *  4. 22-flute turned-metal rotary knobs (`Filter`, `High`, `Mid`, `Low`, `Gain`) with anisotropic specular fans
+ *  4. 22-flute turned-metal rotary knobs (`Filter`, `High`, `Mid`, `Low`, `Gain`), base disc cached into Skia Image
  */
 object StudioSkslShaders {
     private const val COMMON_FN = """
@@ -298,26 +299,60 @@ object StudioSkslShaders {
     val knobEffect: RuntimeEffect? by lazy { runCatching { RuntimeEffect.makeForShader(KNOB_SKSL) }.getOrNull() }
 
     private val emptyCoverShader: SkiaShader by lazy {
-        val surf = Surface.makeRasterN32Premul(4, 4)
-        surf.canvas.clear(0xFF282B30.toInt())
-        val img = surf.makeImageSnapshot()
-        surf.close()
-        img.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR)
+        Surface.makeRasterN32Premul(4, 4).use { surf ->
+            surf.canvas.clear(0xFF282B30.toInt())
+            surf.makeImageSnapshot().use { img ->
+                img.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR)
+            }
+        }
     }
 
-    fun coverShaderFor(bitmap: ImageBitmap?): Pair<SkiaShader, Float> {
-        if (bitmap == null) return emptyCoverShader to 0f
+    data class ManagedCoverShader(val shader: SkiaShader, val hasCover: Float, val owned: Boolean) {
+        fun close() {
+            if (owned) runCatching { shader.close() }
+        }
+    }
+
+    fun coverShaderFor(bitmap: ImageBitmap?): ManagedCoverShader {
+        if (bitmap == null) return ManagedCoverShader(emptyCoverShader, 0f, owned = false)
         return runCatching {
             val skBitmap = bitmap.asSkiaBitmap()
-            val img = SkiaImage.makeFromBitmap(skBitmap)
-            val mat = Matrix33.makeScale(256f / max(img.width, 1), 256f / max(img.height, 1))
-            img.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, mat) to 1f
-        }.getOrElse { emptyCoverShader to 0f }
+            SkiaImage.makeFromBitmap(skBitmap).use { img ->
+                val mat = Matrix33.makeScale(256f / max(img.width, 1), 256f / max(img.height, 1))
+                val sh = img.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, mat)
+                ManagedCoverShader(sh, 1f, owned = true)
+            }
+        }.getOrElse { ManagedCoverShader(emptyCoverShader, 0f, owned = false) }
+    }
+}
+
+private class CachedSkiaSurfaceImage {
+    var key: String = ""
+    var image: SkiaImage? = null
+
+    fun getOrRender(newKey: String, width: Int, height: Int, render: (org.jetbrains.skia.Canvas) -> Unit): SkiaImage? {
+        if (width < 2 || height < 2) return null
+        if (image != null && key == newKey) return image
+        image?.close()
+        image = null
+        key = newKey
+        return runCatching {
+            Surface.makeRasterN32Premul(width, height).use { surf ->
+                render(surf.canvas)
+                surf.makeImageSnapshot().also { image = it }
+            }
+        }.getOrNull()
+    }
+
+    fun close() {
+        image?.close()
+        image = null
+        key = ""
     }
 }
 
 /**
- * Renders the cast-aluminum brushed chassis surface (optionally with recessed circular platter well).
+ * Renders the cast-aluminum brushed chassis surface (cached into a Skia Image so static chassis costs ~0 GPU/frame).
  */
 @Composable
 fun StudioMetalChassis(
@@ -327,83 +362,119 @@ fun StudioMetalChassis(
     wellCenterRatio: Offset? = null,
     wellRadiusRatio: Float = 0f
 ) {
+    val cache = remember { CachedSkiaSurfaceImage() }
+    DisposableEffect(cache) { onDispose { cache.close() } }
+
     Canvas(modifier = modifier) {
         val eff = StudioSkslShaders.chassisEffect ?: return@Canvas
-        drawIntoCanvas { canvas ->
-            val b = RuntimeShaderBuilder(eff)
-            b.uniform("uS", size.width, size.height)
-            b.uniform("uR", cornerRadiusPx)
-            b.uniform("uU", density)
-            b.uniform("uDark", if (isDark) 1f else 0f)
-            if (wellCenterRatio != null && wellRadiusRatio > 0f) {
-                b.uniform("uWell", size.width * wellCenterRatio.x, size.height * wellCenterRatio.y, min(size.width, size.height) * wellRadiusRatio, 0f)
-            } else {
-                b.uniform("uWell", 0f, 0f, 0f, 0f)
+        val iw = size.width.toInt().coerceAtLeast(2)
+        val ih = size.height.toInt().coerceAtLeast(2)
+        val cacheKey = "${iw}_${ih}_${cornerRadiusPx}_${isDark}_${wellCenterRatio}_${wellRadiusRatio}_${density}"
+        val img = cache.getOrRender(cacheKey, iw, ih) { skCanvas ->
+            RuntimeShaderBuilder(eff).use { b ->
+                b.uniform("uS", size.width, size.height)
+                b.uniform("uR", cornerRadiusPx)
+                b.uniform("uU", density)
+                b.uniform("uDark", if (isDark) 1f else 0f)
+                if (wellCenterRatio != null && wellRadiusRatio > 0f) {
+                    b.uniform("uWell", size.width * wellCenterRatio.x, size.height * wellCenterRatio.y, min(size.width, size.height) * wellRadiusRatio, 0f)
+                } else {
+                    b.uniform("uWell", 0f, 0f, 0f, 0f)
+                }
+                b.makeShader().use { sh ->
+                    SkiaPaint().use { p ->
+                        p.shader = sh
+                        skCanvas.drawRect(Rect.makeWH(size.width, size.height), p)
+                    }
+                }
             }
-            val sh = b.makeShader()
-            SkiaPaint().use { p ->
-                p.shader = sh
-                canvas.nativeCanvas.drawRect(Rect.makeWH(size.width, size.height), p)
-            }
-            sh.close()
+        }
+        if (img != null) {
+            drawIntoCanvas { canvas -> canvas.nativeCanvas.drawImage(img, 0f, 0f) }
         }
     }
 }
 
 /**
  * Renders the interactive photorealistic 96-dot strobe SKSL Vinyl Platter + articulated SKSL Tonearm.
+ * Reads [angleProvider] and [progressProvider] strictly inside Canvas draw phase (0 recompositions/sec at 60fps!).
  */
 @Composable
 fun StudioVinylDeck(
-    angleRad: Float,
-    progressRatio: Float,
+    angleProvider: () -> Float,
+    progressProvider: () -> Float,
     isPlaying: Boolean,
     coverBitmap: ImageBitmap?,
     accentColor: Color,
     onScratchDelta: (Float) -> Unit,
+    onScratchEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val coverPair = remember(coverBitmap) { StudioSkslShaders.coverShaderFor(coverBitmap) }
+    val managedCover = remember(coverBitmap) { StudioSkslShaders.coverShaderFor(coverBitmap) }
+    DisposableEffect(managedCover) { onDispose { managedCover.close() } }
+    val latestOnScratch by rememberUpdatedState(onScratchDelta)
+    val latestOnScratchEnd by rememberUpdatedState(onScratchEnd)
 
     Canvas(
         modifier = modifier.pointerInput(Unit) {
-            detectDragGestures { change, dragAmount ->
-                change.consume()
-                onScratchDelta((dragAmount.x - dragAmount.y) * 0.008f)
-            }
+            var lastAngle = 0f
+            detectDragGestures(
+                onDragStart = { start ->
+                    val cx = size.width * 0.45f
+                    val cy = size.height * 0.50f
+                    lastAngle = atan2(start.y - cy, start.x - cx)
+                },
+                onDragEnd = { latestOnScratchEnd() },
+                onDragCancel = { latestOnScratchEnd() },
+                onDrag = { change, _ ->
+                    change.consume()
+                    val cx = size.width * 0.45f
+                    val cy = size.height * 0.50f
+                    val curAngle = atan2(change.position.y - cy, change.position.x - cx)
+                    var dAngle = curAngle - lastAngle
+                    while (dAngle > PI.toFloat()) dAngle -= (2.0 * PI).toFloat()
+                    while (dAngle < -PI.toFloat()) dAngle += (2.0 * PI).toFloat()
+                    lastAngle = curAngle
+                    latestOnScratch(dAngle)
+                }
+            )
         }
     ) {
         val w = size.width
         val h = size.height
+        if (w < 4f || h < 4f) return@Canvas
         val radius = min(w * 0.41f, h * 0.45f)
         val cx = w * 0.45f
         val cy = h * 0.50f
+        val angleRad = angleProvider()
+        val progressRatio = progressProvider()
 
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
             // 1. Platter SKSL shader
             StudioSkslShaders.platterEffect?.let { eff ->
-                val b = RuntimeShaderBuilder(eff)
-                b.uniform("uC", cx, cy)
-                b.uniform("uR", radius)
-                b.uniform("uA", angleRad)
-                b.uniform("uHas", coverPair.second)
-                b.uniform("uTint", accentColor.red, accentColor.green, accentColor.blue)
-                b.uniform("uLamp", 1.0f)
-                b.child("uCover", coverPair.first)
-                val sh = b.makeShader()
-                SkiaPaint().use { p ->
-                    p.shader = sh
-                    nc.drawRect(Rect.makeWH(w, h), p)
+                RuntimeShaderBuilder(eff).use { b ->
+                    b.uniform("uC", cx, cy)
+                    b.uniform("uR", radius)
+                    b.uniform("uA", angleRad)
+                    b.uniform("uHas", managedCover.hasCover)
+                    b.uniform("uTint", accentColor.red, accentColor.green, accentColor.blue)
+                    b.uniform("uLamp", 1.0f)
+                    b.child("uCover", managedCover.shader)
+                    b.makeShader().use { sh ->
+                        SkiaPaint().use { p ->
+                            p.shader = sh
+                            nc.drawRect(Rect.makeWH(w, h), p)
+                        }
+                    }
                 }
-                sh.close()
             }
 
             // 2. Tonearm SKSL shader rotated from top-right pivot
             StudioSkslShaders.tonearmEffect?.let { eff ->
-                val pivotX = cx + radius * 1.15f
-                val pivotY = cy - radius * 0.72f
-                val armLen = radius * 1.18f
+                val pivotX = cx + radius * 1.12f
+                val pivotY = cy - radius * 0.68f
+                val armLen = radius * 1.15f
                 val armAngleDeg = if (isPlaying) (106f + progressRatio * 18f) else 94f
 
                 nc.save()
@@ -413,17 +484,18 @@ fun StudioVinylDeck(
                 val lx = (-0.50 * cos(rad) - 0.866 * sin(rad)).toFloat()
                 val ly = (0.50 * sin(rad) - 0.866 * cos(rad)).toFloat()
 
-                val b = RuntimeShaderBuilder(eff)
-                b.uniform("uO", 0f, 0f)
-                b.uniform("uK", armLen)
-                b.uniform("uL", lx, ly)
-                b.uniform("uTint", accentColor.red, accentColor.green, accentColor.blue)
-                val sh = b.makeShader()
-                SkiaPaint().use { p ->
-                    p.shader = sh
-                    nc.drawRect(Rect.makeLTRB(-armLen * 0.4f, -armLen * 0.4f, armLen * 1.6f, armLen * 0.6f), p)
+                RuntimeShaderBuilder(eff).use { b ->
+                    b.uniform("uO", 0f, 0f)
+                    b.uniform("uK", armLen)
+                    b.uniform("uL", lx, ly)
+                    b.uniform("uTint", accentColor.red, accentColor.green, accentColor.blue)
+                    b.makeShader().use { sh ->
+                        SkiaPaint().use { p ->
+                            p.shader = sh
+                            nc.drawRect(Rect.makeLTRB(-armLen * 0.4f, -armLen * 0.4f, armLen * 1.6f, armLen * 0.6f), p)
+                        }
+                    }
                 }
-                sh.close()
                 nc.restore()
             }
         }
@@ -432,7 +504,7 @@ fun StudioVinylDeck(
 
 /**
  * Interactive 22-flute brushed-metal SKSL rotary knob (`Filter`, `High`, `Mid`, `Low`, `Gain`).
- * Value in [-1f, +1f] with 0f at 12 o'clock and glowing accent arc + white indicator notch.
+ * Value in [-1f, +1f] with 0f at 12 o'clock, double-click to reset to 0f, cached SKSL metal disc.
  */
 @Composable
 fun StudioMetalKnob(
@@ -442,46 +514,61 @@ fun StudioMetalKnob(
     modifier: Modifier = Modifier
 ) {
     val curVal by rememberUpdatedState(value)
+    val latestOnChange by rememberUpdatedState(onValueChange)
+    val discCache = remember { CachedSkiaSurfaceImage() }
+    DisposableEffect(discCache) { onDispose { discCache.close() } }
+
     Canvas(
-        modifier = modifier.pointerInput(Unit) {
-            detectDragGestures { change, dragAmount ->
-                change.consume()
-                val next = (curVal - dragAmount.y * 0.008f + dragAmount.x * 0.004f).coerceIn(-1f, 1f)
-                onValueChange(next)
+        modifier = modifier
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = { latestOnChange(0f) })
             }
-        }
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val next = (curVal - dragAmount.y * 0.008f + dragAmount.x * 0.004f).coerceIn(-1f, 1f)
+                    latestOnChange(next)
+                }
+            }
     ) {
         val s = min(size.width, size.height)
-        val r = s * 0.43f
+        if (s < 4f) return@Canvas
+        val r = s * 0.41f
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
+        val isz = s.toInt().coerceAtLeast(4)
 
-        drawIntoCanvas { canvas ->
-            StudioSkslShaders.knobEffect?.let { eff ->
-                val b = RuntimeShaderBuilder(eff)
-                b.uniform("uS", s)
-                b.uniform("uU", density)
-                b.uniform("uR", r)
-                val sh = b.makeShader()
-                SkiaPaint().use { p ->
-                    p.shader = sh
-                    canvas.nativeCanvas.save()
-                    canvas.nativeCanvas.translate((size.width - s) * 0.5f, (size.height - s) * 0.5f)
-                    canvas.nativeCanvas.drawRect(Rect.makeWH(s, s), p)
-                    canvas.nativeCanvas.restore()
+        val eff = StudioSkslShaders.knobEffect
+        if (eff != null) {
+            val img = discCache.getOrRender("${isz}_${density}", isz, isz) { skCanvas ->
+                RuntimeShaderBuilder(eff).use { b ->
+                    b.uniform("uS", s)
+                    b.uniform("uU", density)
+                    b.uniform("uR", r)
+                    b.makeShader().use { sh ->
+                        SkiaPaint().use { p ->
+                            p.shader = sh
+                            skCanvas.drawRect(Rect.makeWH(s, s), p)
+                        }
+                    }
                 }
-                sh.close()
+            }
+            if (img != null) {
+                drawIntoCanvas { canvas ->
+                    canvas.nativeCanvas.drawImage(img, (size.width - s) * 0.5f, (size.height - s) * 0.5f)
+                }
             }
         }
 
-        // Outer subtle indicator dot at 12 o'clock & pointer notch on brushed cap
+        // Pointer notch on brushed cap
         val angleRad = Math.toRadians((-90.0 + value * 135.0))
         val notchStart = Offset(cx + cos(angleRad).toFloat() * (r * 0.34f), cy + sin(angleRad).toFloat() * (r * 0.34f))
         val notchEnd = Offset(cx + cos(angleRad).toFloat() * (r * 0.68f), cy + sin(angleRad).toFloat() * (r * 0.68f))
         drawLine(Color.White.copy(alpha = 0.92f), notchStart, notchEnd, strokeWidth = (r * 0.085f).coerceAtLeast(2f), cap = StrokeCap.Round)
 
-        // Glowing top detent LED dot
+        // Glowing top detent LED dot (positioned safely within canvas bounds)
         val dotColor = if (abs(value) < 0.04f) Color(0xFF34D399) else accentColor
-        drawCircle(dotColor, radius = 2.6f, center = Offset(cx, cy - r - 6f))
+        val dotY = (cy - r - 3.5f).coerceAtLeast(3.5f)
+        drawCircle(dotColor, radius = 2.6f, center = Offset(cx, dotY))
     }
 }

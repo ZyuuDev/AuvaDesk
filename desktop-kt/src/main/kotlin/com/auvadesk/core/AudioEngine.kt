@@ -8,14 +8,13 @@ import javax.sound.sampled.*
 import kotlin.math.*
 
 /**
- * Real-time 48kHz stereo float PCM audio playback + DSP engine.
+ * Real-time 48kHz stereo float PCM audio playback + zero-allocation DSP engine.
  * Features:
- *  - Anti-57s chunked Range HTTP WebM/Opus (Concentus) + local WAV/MP3/FLAC playback
- *  - 10-band biquad EQ + Preamp + 7 Speaker Profiles + 10 Sound Styles
- *  - Hold-to-Compare A/B bypass ("Dengar asli")
- *  - 8D/3D spatial LFO panner, Lo-fi bitcrusher+lowpass, Reverb Schroeder comb/allpass, Stem isolation
- *  - Variable speed/pitch resampling, LUFS loudness normalization, Audio Output Device picker
- *  - Live 32-band FFT spectrum & energy/bass/mid/treble meters for Stage & Island shaders
+ *  - Instant streaming DASH Fragmented MP4 (IOS_PRODUCER M4A/AAC) & WebM/Opus (Concentus) via HTTP 206 chunks
+ *  - 10-band biquad EQ + Preamp + 7 Speaker Profiles + 10 Sound Styles + Hold-to-Compare A/B bypass
+ *  - Real-time Studio Filter (resonant LPF/HPF) + 12 live DJ FX pads + Beat Loop + Fade multiplier
+ *  - Live hot-swap Audio Output Device picker without restarting track
+ *  - On-demand 32-band spectrum & bass/mid/treble meters (0 CPU when Stage & Dynamic Island are closed!)
  */
 class AudioEngine(
     private val ytm: YouTubeMusicClient,
@@ -32,7 +31,7 @@ class AudioEngine(
     var onPosition: ((currentSec: Double, durationSec: Double) -> Unit)? = null
     var onStateChanged: ((playing: Boolean, loading: Boolean, error: String?) -> Unit)? = null
     var onTrackEnded: (() -> Unit)? = null
-    var onSpectrum: ((bands: FloatArray, bass: Float, mid: Float, treble: Float) -> Unit)? = null
+    var onFirstAudioReady: ((latencyMs: Long) -> Unit)? = null
 
     @Volatile var isPlaying: Boolean = false; private set
     @Volatile var isLoading: Boolean = false; private set
@@ -40,7 +39,19 @@ class AudioEngine(
     @Volatile var durationSec: Double = 0.0; private set
     @Volatile var volume: Float = 0.85f
     @Volatile var muted: Boolean = false
-    @Volatile var bypassOriginalAB: Boolean = false // Hold "Dengar asli"
+    @Volatile var bypassOriginalAB: Boolean = false
+    @Volatile var fadeMultiplier: Float = 1.0f
+
+    // Real-time Studio DSP overlay (non-destructive; never overwrites user eqConfig)
+    @Volatile var studioFilterNorm: Float = 0f
+        set(value) {
+            field = value.coerceIn(-1f, 1f)
+            recomputeStudioFilter()
+        }
+    @Volatile var studioActiveFx: String? = null
+    @Volatile var studioTempoPct: Float = 0f
+    @Volatile var studioLoopStartSec: Double = -1.0
+    @Volatile var studioLoopEndSec: Double = -1.0
 
     @Volatile var eqConfig: EqConfig = EqConfig()
         set(value) {
@@ -49,19 +60,40 @@ class AudioEngine(
         }
 
     @Volatile var selectedDeviceId: String = "default"
-    @Volatile var qualityTier: String = "clear"
+        set(value) {
+            if (field != value) {
+                field = value
+                deviceChangeRequested.set(true)
+            }
+        }
 
-    // Live audio meters read by 60fps Skia shaders (Stage beams/edge fire, Dynamic Island visualizer)
+    @Volatile var qualityTier: String = "clear"
+    @Volatile var cacheMaxMb: Int = 512
+
+    // Live audio meters read directly in draw phase by 60fps Skia shaders (Stage, Dynamic Island)
     val liveSpectrum = FloatArray(32)
     @Volatile var liveBass: Float = 0f
     @Volatile var liveMid: Float = 0f
     @Volatile var liveTreble: Float = 0f
 
+    // Spectrum computation runs ONLY when Stage Mode or Dynamic Island is active
+    private val spectrumConsumers = AtomicInteger(0)
+    fun registerSpectrumConsumer() { spectrumConsumers.incrementAndGet() }
+    fun unregisterSpectrumConsumer() {
+        val v = spectrumConsumers.decrementAndGet()
+        if (v <= 0) {
+            spectrumConsumers.set(0)
+            liveBass = 0f; liveMid = 0f; liveTreble = 0f
+            liveSpectrum.fill(0f)
+        }
+    }
+
     private val playGen = AtomicInteger(0)
     private val pausedFlag = AtomicBoolean(false)
+    private val deviceChangeRequested = AtomicBoolean(false)
     @Volatile private var currentSong: Song? = null
     @Volatile private var activeLine: SourceDataLine? = null
-    private var playbackThread: Thread? = null
+    @Volatile private var playbackThread: Thread? = null
 
     // ---- DSP State ----
     private class Biquad {
@@ -69,8 +101,10 @@ class AudioEngine(
         @Volatile var a1 = 0.0; @Volatile var a2 = 0.0
         var z1L = 0.0; var z2L = 0.0; var z1R = 0.0; var z2R = 0.0
 
+        fun setPassThrough() { b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0 }
+
         fun setPeaking(freq: Double, q: Double, gainDb: Double) {
-            if (abs(gainDb) < 0.05) { b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0; return }
+            if (abs(gainDb) < 0.05) { setPassThrough(); return }
             val a = 10.0.pow(gainDb / 40.0)
             val w0 = 2.0 * PI * freq / SR
             val alpha = sin(w0) / (2.0 * q)
@@ -126,23 +160,32 @@ class AudioEngine(
 
     private val eqBands = Array(10) { Biquad() }
     private val bassShelf = Biquad()
+    private val studioFilter = Biquad()
     private val lofiLowPass = Biquad().apply { setLowPass(3400.0) }
+    private val radioHighPass = Biquad().apply { setHighPass(480.0, 1.0) }
+    private val radioLowPass = Biquad().apply { setLowPass(2600.0, 1.0) }
     private val stemNoBassHp = Biquad().apply { setHighPass(210.0) }
     private val vocalBandLp = Biquad().apply { setLowPass(4200.0) }
     private val vocalBandHp = Biquad().apply { setHighPass(220.0) }
 
-    // Simple Schroeder stereo reverb delay lines
+    // Pre-allocated delay buffers for Reverb, Echo, Flanger/Phaser, Reverse/Stutter (zero hot-loop allocs)
     private val revBufL = FloatArray(7680)
     private val revBufR = FloatArray(8192)
     private var revIdxL = 0
     private var revIdxR = 0
+    private val echoBufL = FloatArray(24000) // 500ms stereo echo / reverse / stutter buffer
+    private val echoBufR = FloatArray(24000)
+    private var echoIdx = 0
     private var spatialPhase = 0.0
+    private var fxLfoPhase = 0.0
+    private var fxSampleCounter = 0L
     private var bitcrushHold = 0
     private var holdL = 0f
     private var holdR = 0f
 
     init {
         recomputeFilters()
+        recomputeStudioFilter()
     }
 
     fun listOutputDevices(): List<OutputDeviceInfo> {
@@ -170,7 +213,7 @@ class AudioEngine(
             } else null
         } else null
         val chosen = line ?: (AudioSystem.getLine(info) as SourceDataLine)
-        chosen.open(fmt, SR * 2 * 2 / 4) // 250ms buffer
+        chosen.open(fmt, SR * 2 * 2 / 5) // ~200ms responsive buffer
         chosen.start()
         return chosen
     }
@@ -185,6 +228,23 @@ class AudioEngine(
             eqBands[i].setPeaking(EQ_FREQS[i], 1.4, totalGain)
         }
         bassShelf.setPeaking(75.0, 0.8, cfg.bassWarmthDb.toDouble().coerceIn(-6.0, 10.0))
+    }
+
+    private fun recomputeStudioFilter() {
+        val f = studioFilterNorm
+        when {
+            f < -0.04f -> {
+                val t = (-f).toDouble().coerceIn(0.0, 1.0)
+                val cutoff = 18000.0 * (220.0 / 18000.0).pow(t)
+                studioFilter.setLowPass(cutoff, 1.3)
+            }
+            f > 0.04f -> {
+                val t = f.toDouble().coerceIn(0.0, 1.0)
+                val cutoff = 40.0 * (6000.0 / 40.0).pow(t)
+                studioFilter.setHighPass(cutoff, 1.3)
+            }
+            else -> studioFilter.setPassThrough()
+        }
     }
 
     private fun styleEqOffsets(style: String): DoubleArray = when (style) {
@@ -206,12 +266,16 @@ class AudioEngine(
         else -> DoubleArray(10)
     }
 
+    fun hasLoadedTrack(songId: String): Boolean = currentSong?.id == songId && activeLine != null
+
     fun playSong(song: Song, startAtSec: Double = 0.0) {
         val gen = playGen.incrementAndGet()
+        val startClickMs = System.currentTimeMillis()
         stopInternalOnly()
         currentSong = song
         currentTimeSec = startAtSec
         durationSec = (song.durationSec ?: 0).toDouble()
+        fadeMultiplier = 1.0f
         isLoading = true
         isPlaying = false
         pausedFlag.set(false)
@@ -219,7 +283,7 @@ class AudioEngine(
         onPosition?.invoke(currentTimeSec, durationSec)
 
         playbackThread = Thread({
-            runPlaybackLoop(gen, song, startAtSec)
+            runPlaybackLoop(gen, song, startAtSec, startClickMs)
         }, "AuvaAudio-$gen").apply {
             isDaemon = true
             priority = Thread.MAX_PRIORITY - 1
@@ -230,14 +294,13 @@ class AudioEngine(
     fun togglePlayPause() {
         if (currentSong == null) return
         val nextPaused = !pausedFlag.get()
-        pausedFlag.set(nextPaused)
-        isPlaying = !nextPaused
-        onStateChanged?.invoke(isPlaying, isLoading, null)
+        if (nextPaused) pause() else resume()
     }
 
     fun pause() {
         pausedFlag.set(true)
         isPlaying = false
+        runCatching { activeLine?.stop() }
         onStateChanged?.invoke(false, isLoading, null)
     }
 
@@ -245,12 +308,14 @@ class AudioEngine(
         if (currentSong == null) return
         pausedFlag.set(false)
         isPlaying = true
+        runCatching { activeLine?.start() }
         onStateChanged?.invoke(true, isLoading, null)
     }
 
     fun seekTo(sec: Double) {
         val song = currentSong ?: return
-        val clamped = sec.coerceIn(0.0, max(durationSec, 1.0))
+        val maxDur = if (durationSec > 1.0) durationSec else max(sec, 1.0)
+        val clamped = sec.coerceIn(0.0, maxDur)
         playSong(song, clamped)
     }
 
@@ -264,41 +329,51 @@ class AudioEngine(
     }
 
     private fun stopInternalOnly() {
-        runCatching {
-            activeLine?.stop()
-            activeLine?.flush()
-            activeLine?.close()
-        }
+        val prevThread = playbackThread
+        playbackThread = null
+        runCatching { prevThread?.interrupt() }
+        val line = activeLine
         activeLine = null
+        runCatching {
+            line?.stop()
+            line?.flush()
+            line?.close()
+        }
     }
 
     private fun effectiveSpeed(cfg: EqConfig): Float {
         if (bypassOriginalAB) return 1.0f
         var rate = cfg.playbackRate.coerceIn(0.5f, 2.0f)
-        when (cfg.soundStyle) {
-            "slowed_reverb" -> rate = min(rate, 0.84f)
-            "sped_up" -> rate = max(rate, 1.18f)
-            "nightcore" -> rate = max(rate, 1.28f)
+        if (abs(studioTempoPct) > 0.05f) {
+            rate = (rate * (1f + studioTempoPct / 100f)).coerceIn(0.5f, 2.0f)
+        }
+        when (studioActiveFx) {
+            "half_time" -> rate *= 0.55f
+            "tape_stop" -> rate *= 0.52f
         }
         if (cfg.pitchSemitones != 0 && !cfg.preservesPitch) {
             rate *= 2.0.pow(cfg.pitchSemitones / 12.0).toFloat()
         }
-        return rate.coerceIn(0.5f, 2.0f)
+        return rate.coerceIn(0.45f, 2.0f)
     }
 
-    private fun runPlaybackLoop(gen: Int, song: Song, startAtSec: Double) {
-        val isCancelled = { playGen.get() != gen }
+    private fun runPlaybackLoop(gen: Int, song: Song, startAtSec: Double, startClickMs: Long) {
+        val isCancelled = { playGen.get() != gen || Thread.currentThread().isInterrupted }
+        var loopRequested = false
+        var loopTargetSec = 0.0
         try {
             eqBands.forEach { it.reset() }
             bassShelf.reset()
-            revBufL.fill(0f)
-            revBufR.fill(0f)
+            studioFilter.reset()
+            revBufL.fill(0f); revBufR.fill(0f)
+            echoBufL.fill(0f); echoBufR.fill(0f)
+            revIdxL = 0; revIdxR = 0; echoIdx = 0; fxSampleCounter = 0L
 
             val localFile: File? = when {
                 !song.localPath.isNullOrBlank() && File(song.localPath).exists() -> File(song.localPath)
                 else -> {
                     val dl = db.getDownloads().firstOrNull { it.songId == song.id && it.state == "done" }
-                    dl?.filePath?.let { File(it) }?.takeIf { it.exists() }
+                    dl?.filePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 16_384 }
                         ?: File(db.cacheDir, "${song.id}.m4a").takeIf { it.exists() && it.length() > 32_768 }
                         ?: File(db.cacheDir, "${song.id}.webm").takeIf { it.exists() && it.length() > 32_768 }
                 }
@@ -321,174 +396,280 @@ class AudioEngine(
                 durationSec = streamInfo.durationSec.toDouble()
             }
 
-            val line = openOutputLine()
+            var line = openOutputLine()
             activeLine = line
+            deviceChangeRequested.set(false)
             isLoading = false
             isPlaying = !pausedFlag.get()
+            if (pausedFlag.get()) runCatching { line.stop() }
             onStateChanged?.invoke(isPlaying, false, null)
 
             var lastUiEmitMs = 0L
-            val pcmOutBytes = ByteArray(16384 * 4)
+            var firstFrameNotified = false
+            var pcmOutBytes = ByteArray(16384 * 4)
 
             val frameConsumer: (FloatArray, Int, Double) -> Unit = { pcm, frames, timeSec ->
                 while (pausedFlag.get() && !isCancelled()) {
-                    Thread.sleep(25)
+                    try {
+                        Thread.sleep(20)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    }
                 }
                 if (!isCancelled()) {
-                    currentTimeSec = timeSec
-                    if (timeSec > durationSec) durationSec = timeSec
-                    val cfg = eqConfig
-                    val speed = effectiveSpeed(cfg)
-                    val outFrames = (frames / speed).toInt().coerceAtLeast(1)
-                    val neededBytes = outFrames * 4
-                    val byteBuf = if (neededBytes <= pcmOutBytes.size) pcmOutBytes else ByteArray(neededBytes)
-
-                    val wetReverb = when {
-                        bypassOriginalAB -> 0f
-                        cfg.soundStyle == "konser" -> max(cfg.roomWet, 0.36f)
-                        cfg.soundStyle == "slowed_reverb" -> max(cfg.roomWet, 0.30f)
-                        else -> cfg.roomWet.coerceIn(0f, 0.65f)
-                    }
-                    val is8d = !bypassOriginalAB && cfg.soundStyle == "keliling"
-                    val isLofi = !bypassOriginalAB && cfg.soundStyle == "lofi"
-                    val preampLin = if (bypassOriginalAB) 1.0 else 10.0.pow(cfg.preampDb / 20.0)
-                    val lufsGain = if (!bypassOriginalAB && cfg.loudnessNormalize) {
-                        val trackLufs = streamInfo?.loudnessDb ?: -14.0
-                        val diff = (cfg.loudnessTargetLufs - trackLufs).coerceIn(-9.0, 9.0)
-                        10.0.pow(diff / 20.0)
-                    } else 1.0
-                    val masterVol = if (muted) 0.0 else volume.toDouble().coerceIn(0.0, 1.5) * preampLin * lufsGain
-
-                    var sumLow = 0.0
-                    var sumMid = 0.0
-                    var sumHigh = 0.0
-                    var prevMono = 0.0
-
-                    for (i in 0 until outFrames) {
-                        val srcPos = (i * speed).toDouble()
-                        val idx0 = srcPos.toInt().coerceIn(0, frames - 1)
-                        val idx1 = (idx0 + 1).coerceAtMost(frames - 1)
-                        val frac = (srcPos - idx0).toFloat()
-                        var l = (pcm[idx0 * 2] * (1f - frac) + pcm[idx1 * 2] * frac).toDouble()
-                        var r = (pcm[idx0 * 2 + 1] * (1f - frac) + pcm[idx1 * 2 + 1] * frac).toDouble()
-
-                        if (!bypassOriginalAB) {
-                            // Stem isolation
-                            when (cfg.stemMode) {
-                                "vocal" -> {
-                                    val mid = (l + r) * 0.5
-                                    val filt = vocalBandLp.processL(vocalBandHp.processL(mid))
-                                    l = filt; r = filt
-                                }
-                                "music" -> {
-                                    val side = (l - r) * 0.72
-                                    val sub = (l + r) * 0.14
-                                    l = sub + side; r = sub - side
-                                }
-                                "no_bass" -> {
-                                    l = stemNoBassHp.processL(l)
-                                    r = stemNoBassHp.processR(r)
-                                }
-                            }
-
-                            // 10-band EQ + Bass shelf
-                            for (b in 0 until 10) {
-                                l = eqBands[b].processL(l)
-                                r = eqBands[b].processR(r)
-                            }
-                            if (abs(cfg.bassWarmthDb) > 0.05f) {
-                                l = bassShelf.processL(l)
-                                r = bassShelf.processR(r)
-                            }
-
-                            // Lo-fi effect
-                            if (isLofi) {
-                                l = lofiLowPass.processL(l)
-                                r = lofiLowPass.processR(r)
-                                bitcrushHold++
-                                if (bitcrushHold >= 3) {
-                                    bitcrushHold = 0
-                                    holdL = (round(l * 48.0) / 48.0).toFloat()
-                                    holdR = (round(r * 48.0) / 48.0).toFloat()
-                                }
-                                l = holdL.toDouble()
-                                r = holdR.toDouble()
-                            }
-
-                            // 8D spatial panning
-                            if (is8d) {
-                                spatialPhase += (2.0 * PI * 0.16) / SR
-                                val pan = (sin(spatialPhase) * 0.5 + 0.5)
-                                val gL = cos(pan * PI * 0.5)
-                                val gR = sin(pan * PI * 0.5)
-                                val m = (l + r) * 0.5
-                                l = m * gL * 1.35 + l * 0.25
-                                r = m * gR * 1.35 + r * 0.25
-                            }
-
-                            // Reverb
-                            if (wetReverb > 0.01f) {
-                                val dL = revBufL[revIdxL].toDouble()
-                                val dR = revBufR[revIdxR].toDouble()
-                                revBufL[revIdxL] = (l + dL * 0.52).toFloat()
-                                revBufR[revIdxR] = (r + dR * 0.52).toFloat()
-                                revIdxL = (revIdxL + 1) % revBufL.size
-                                revIdxR = (revIdxR + 1) % revBufR.size
-                                l = l * (1.0 - wetReverb * 0.4) + dL * wetReverb
-                                r = r * (1.0 - wetReverb * 0.4) + dR * wetReverb
+                    // Check Studio Beat Loop boundary
+                    val loopStart = studioLoopStartSec
+                    val loopEnd = studioLoopEndSec
+                    if (loopStart >= 0.0 && loopEnd > loopStart + 0.4 && timeSec >= loopEnd) {
+                        loopRequested = true
+                        loopTargetSec = loopStart
+                    } else {
+                        // Hot-swap output device seamlessly between frames
+                        if (deviceChangeRequested.compareAndSet(true, false)) {
+                            runCatching {
+                                val nextLine = openOutputLine()
+                                val oldLine = line
+                                line = nextLine
+                                activeLine = nextLine
+                                if (pausedFlag.get()) nextLine.stop()
+                                oldLine.stop(); oldLine.flush(); oldLine.close()
                             }
                         }
 
-                        l = tanh(l * masterVol)
-                        r = tanh(r * masterVol)
+                        if (!firstFrameNotified) {
+                            firstFrameNotified = true
+                            onFirstAudioReady?.invoke(System.currentTimeMillis() - startClickMs)
+                        }
 
-                        // Lightweight 3-band energy tracking for 60fps UI visualizers
-                        val mono = (l + r) * 0.5
-                        val diff = mono - prevMono
-                        prevMono = mono
-                        sumLow += abs(mono)
-                        sumMid += abs(mono * 0.6 + diff * 0.4)
-                        sumHigh += abs(diff)
+                        currentTimeSec = timeSec
+                        if (timeSec > durationSec) durationSec = timeSec
+                        val cfg = eqConfig
+                        val speed = effectiveSpeed(cfg)
+                        val outFrames = (frames / speed).toInt().coerceAtLeast(1)
+                        val neededBytes = outFrames * 4
+                        if (neededBytes > pcmOutBytes.size) {
+                            pcmOutBytes = ByteArray(neededBytes + 4096)
+                        }
 
-                        val sL = (l * 32767.0).toInt().coerceIn(-32768, 32767)
-                        val sR = (r * 32767.0).toInt().coerceIn(-32768, 32767)
-                        val bo = i * 4
-                        byteBuf[bo] = (sL and 0xFF).toByte()
-                        byteBuf[bo + 1] = ((sL shr 8) and 0xFF).toByte()
-                        byteBuf[bo + 2] = (sR and 0xFF).toByte()
-                        byteBuf[bo + 3] = ((sR shr 8) and 0xFF).toByte()
-                    }
+                        val fx = studioActiveFx
+                        val wetReverb = when {
+                            bypassOriginalAB -> 0f
+                            fx == "reverb" -> max(cfg.roomWet, 0.56f)
+                            else -> cfg.roomWet.coerceIn(0f, 0.65f)
+                        }
+                        val is8d = !bypassOriginalAB && cfg.soundStyle == "keliling"
+                        val isLofi = !bypassOriginalAB && (cfg.soundStyle == "lofi" || fx == "bitcrush")
+                        val isRadio = !bypassOriginalAB && fx == "radio"
+                        val isEcho = !bypassOriginalAB && (fx == "echo" || fx == "echo_out")
+                        val isFlanger = !bypassOriginalAB && fx == "flanger"
+                        val isPhaser = !bypassOriginalAB && fx == "phaser"
+                        val isStutter = !bypassOriginalAB && fx == "stutter"
+                        val isGate = !bypassOriginalAB && fx == "gate"
+                        val isReverse = !bypassOriginalAB && fx == "reverse"
+                        val useStudioFilter = !bypassOriginalAB && abs(studioFilterNorm) > 0.04f
 
-                    line.write(byteBuf, 0, neededBytes)
+                        val preampLin = if (bypassOriginalAB) 1.0 else 10.0.pow(cfg.preampDb / 20.0)
+                        val lufsGain = if (!bypassOriginalAB && cfg.loudnessNormalize) {
+                            val trackLufs = streamInfo?.loudnessDb ?: -14.0
+                            val diff = (cfg.loudnessTargetLufs - trackLufs).coerceIn(-9.0, 9.0)
+                            10.0.pow(diff / 20.0)
+                        } else 1.0
+                        val masterVol = if (muted) 0.0 else volume.toDouble().coerceIn(0.0, 1.5) * fadeMultiplier.toDouble().coerceIn(0.0, 1.0) * preampLin * lufsGain
+                        val trackSpectrum = spectrumConsumers.get() > 0
 
-                    val inv = 1.0 / max(outFrames, 1)
-                    liveBass = (liveBass * 0.65f + (sumLow * inv * 2.2).toFloat().coerceIn(0f, 1f) * 0.35f)
-                    liveMid = (liveMid * 0.65f + (sumMid * inv * 2.4).toFloat().coerceIn(0f, 1f) * 0.35f)
-                    liveTreble = (liveTreble * 0.65f + (sumHigh * inv * 3.8).toFloat().coerceIn(0f, 1f) * 0.35f)
-                    for (k in liveSpectrum.indices) {
-                        val t = k / 31f
-                        val target = when {
-                            t < 0.33f -> liveBass * (0.75f + 0.35f * sin(timeSec * 8.0 + k).toFloat())
-                            t < 0.68f -> liveMid * (0.70f + 0.40f * cos(timeSec * 11.0 + k * 0.7).toFloat())
-                            else -> liveTreble * (0.65f + 0.45f * sin(timeSec * 15.0 + k * 1.3).toFloat())
-                        }.coerceIn(0.04f, 1f)
-                        liveSpectrum[k] = liveSpectrum[k] * 0.6f + target * 0.4f
-                    }
+                        var sumLow = 0.0
+                        var sumMid = 0.0
+                        var sumHigh = 0.0
+                        var prevMono = 0.0
+                        val eSize = echoBufL.size
 
-                    val now = System.currentTimeMillis()
-                    if (now - lastUiEmitMs >= 80L) {
-                        lastUiEmitMs = now
-                        onPosition?.invoke(currentTimeSec, durationSec)
-                        onSpectrum?.invoke(liveSpectrum.copyOf(), liveBass, liveMid, liveTreble)
+                        for (i in 0 until outFrames) {
+                            val srcPos = (i * speed).toDouble()
+                            val idx0 = srcPos.toInt().coerceIn(0, frames - 1)
+                            val idx1 = (idx0 + 1).coerceAtMost(frames - 1)
+                            val frac = (srcPos - idx0).toFloat()
+                            var l = (pcm[idx0 * 2] * (1f - frac) + pcm[idx1 * 2] * frac).toDouble()
+                            var r = (pcm[idx0 * 2 + 1] * (1f - frac) + pcm[idx1 * 2 + 1] * frac).toDouble()
+
+                            if (!bypassOriginalAB) {
+                                when (cfg.stemMode) {
+                                    "vocal" -> {
+                                        val mid = (l + r) * 0.5
+                                        val filt = vocalBandLp.processL(vocalBandHp.processL(mid))
+                                        l = filt; r = filt
+                                    }
+                                    "music" -> {
+                                        val side = (l - r) * 0.72
+                                        val sub = (l + r) * 0.14
+                                        l = sub + side; r = sub - side
+                                    }
+                                    "no_bass" -> {
+                                        l = stemNoBassHp.processL(l)
+                                        r = stemNoBassHp.processR(r)
+                                    }
+                                }
+
+                                for (b in 0 until 10) {
+                                    l = eqBands[b].processL(l)
+                                    r = eqBands[b].processR(r)
+                                }
+                                if (abs(cfg.bassWarmthDb) > 0.05f) {
+                                    l = bassShelf.processL(l)
+                                    r = bassShelf.processR(r)
+                                }
+                                if (useStudioFilter) {
+                                    l = studioFilter.processL(l)
+                                    r = studioFilter.processR(r)
+                                }
+                                if (isRadio) {
+                                    l = radioLowPass.processL(radioHighPass.processL(l))
+                                    r = radioLowPass.processR(radioHighPass.processR(r))
+                                }
+                                if (isLofi) {
+                                    l = lofiLowPass.processL(l)
+                                    r = lofiLowPass.processR(r)
+                                    bitcrushHold++
+                                    if (bitcrushHold >= 3) {
+                                        bitcrushHold = 0
+                                        holdL = (round(l * 48.0) / 48.0).toFloat()
+                                        holdR = (round(r * 48.0) / 48.0).toFloat()
+                                    }
+                                    l = holdL.toDouble()
+                                    r = holdR.toDouble()
+                                }
+                                if (is8d) {
+                                    spatialPhase += (2.0 * PI * 0.16) / SR
+                                    val pan = (sin(spatialPhase) * 0.5 + 0.5)
+                                    val gL = cos(pan * PI * 0.5)
+                                    val gR = sin(pan * PI * 0.5)
+                                    val m = (l + r) * 0.5
+                                    l = m * gL * 1.35 + l * 0.25
+                                    r = m * gR * 1.35 + r * 0.25
+                                }
+
+                                // Live DJ FX delay-line effects (Echo, Flanger, Phaser, Stutter, Reverse, Gate)
+                                if (isEcho || isFlanger || isPhaser || isStutter || isReverse) {
+                                    val dryL = l; val dryR = r
+                                    when {
+                                        isEcho -> {
+                                            val tap = (echoIdx - 16000 + eSize) % eSize
+                                            val eL = echoBufL[tap].toDouble()
+                                            val eR = echoBufR[tap].toDouble()
+                                            echoBufL[echoIdx] = (dryL + eL * 0.55).toFloat()
+                                            echoBufR[echoIdx] = (dryR + eR * 0.55).toFloat()
+                                            val wet = if (fx == "echo_out") 0.68 else 0.45
+                                            l = dryL * (1.0 - wet * 0.4) + eL * wet
+                                            r = dryR * (1.0 - wet * 0.4) + eR * wet
+                                        }
+                                        isFlanger || isPhaser -> {
+                                            fxLfoPhase += (2.0 * PI * (if (isFlanger) 0.45 else 1.2)) / SR
+                                            val delaySamples = (if (isFlanger) 180.0 + 140.0 * sin(fxLfoPhase) else 45.0 + 35.0 * sin(fxLfoPhase)).toInt()
+                                            val tap = (echoIdx - delaySamples + eSize) % eSize
+                                            echoBufL[echoIdx] = dryL.toFloat()
+                                            echoBufR[echoIdx] = dryR.toFloat()
+                                            val sign = if (isPhaser) -0.65 else 0.65
+                                            l = dryL * 0.65 + echoBufL[tap].toDouble() * sign
+                                            r = dryR * 0.65 + echoBufR[tap].toDouble() * sign
+                                        }
+                                        isStutter -> {
+                                            val sliceLen = 6000 // 125ms rhythmic repeat
+                                            val posInSlice = (fxSampleCounter % sliceLen).toInt()
+                                            if (fxSampleCounter % (sliceLen * 2) < sliceLen) {
+                                                echoBufL[posInSlice] = dryL.toFloat()
+                                                echoBufR[posInSlice] = dryR.toFloat()
+                                            } else {
+                                                l = echoBufL[posInSlice].toDouble()
+                                                r = echoBufR[posInSlice].toDouble()
+                                            }
+                                        }
+                                        isReverse -> {
+                                            val revLen = 12000 // 250ms reversed grain
+                                            val pos = (fxSampleCounter % revLen).toInt()
+                                            echoBufL[pos] = dryL.toFloat()
+                                            echoBufR[pos] = dryR.toFloat()
+                                            val rPos = (revLen - 1 - pos).coerceIn(0, revLen - 1)
+                                            l = echoBufL[rPos].toDouble()
+                                            r = echoBufR[rPos].toDouble()
+                                        }
+                                    }
+                                    echoIdx = (echoIdx + 1) % eSize
+                                }
+                                if (isGate) {
+                                    val gatePeriod = 6000L // 1/8 beat trance gate
+                                    val env = if ((fxSampleCounter % gatePeriod) < (gatePeriod / 2)) 1.0 else 0.08
+                                    l *= env; r *= env
+                                }
+                                fxSampleCounter++
+
+                                if (wetReverb > 0.01f) {
+                                    val dL = revBufL[revIdxL].toDouble()
+                                    val dR = revBufR[revIdxR].toDouble()
+                                    revBufL[revIdxL] = (l + dL * 0.52).toFloat()
+                                    revBufR[revIdxR] = (r + dR * 0.52).toFloat()
+                                    revIdxL = (revIdxL + 1) % revBufL.size
+                                    revIdxR = (revIdxR + 1) % revBufR.size
+                                    l = l * (1.0 - wetReverb * 0.4) + dL * wetReverb
+                                    r = r * (1.0 - wetReverb * 0.4) + dR * wetReverb
+                                }
+                            }
+
+                            l = tanh(l * masterVol)
+                            r = tanh(r * masterVol)
+
+                            if (trackSpectrum) {
+                                val mono = (l + r) * 0.5
+                                val diff = mono - prevMono
+                                prevMono = mono
+                                sumLow += abs(mono)
+                                sumMid += abs(mono * 0.6 + diff * 0.4)
+                                sumHigh += abs(diff)
+                            }
+
+                            val sL = (l * 32767.0).toInt().coerceIn(-32768, 32767)
+                            val sR = (r * 32767.0).toInt().coerceIn(-32768, 32767)
+                            val bo = i * 4
+                            pcmOutBytes[bo] = (sL and 0xFF).toByte()
+                            pcmOutBytes[bo + 1] = ((sL shr 8) and 0xFF).toByte()
+                            pcmOutBytes[bo + 2] = (sR and 0xFF).toByte()
+                            pcmOutBytes[bo + 3] = ((sR shr 8) and 0xFF).toByte()
+                        }
+
+                        line.write(pcmOutBytes, 0, neededBytes)
+
+                        if (trackSpectrum) {
+                            val inv = 1.0 / max(outFrames, 1)
+                            liveBass = (liveBass * 0.65f + (sumLow * inv * 2.2).toFloat().coerceIn(0f, 1f) * 0.35f)
+                            liveMid = (liveMid * 0.65f + (sumMid * inv * 2.4).toFloat().coerceIn(0f, 1f) * 0.35f)
+                            liveTreble = (liveTreble * 0.65f + (sumHigh * inv * 3.8).toFloat().coerceIn(0f, 1f) * 0.35f)
+                            for (k in liveSpectrum.indices) {
+                                val t = k / 31f
+                                val target = when {
+                                    t < 0.33f -> liveBass * (0.75f + 0.35f * sin(timeSec * 8.0 + k).toFloat())
+                                    t < 0.68f -> liveMid * (0.70f + 0.40f * cos(timeSec * 11.0 + k * 0.7).toFloat())
+                                    else -> liveTreble * (0.65f + 0.45f * sin(timeSec * 15.0 + k * 1.3).toFloat())
+                                }.coerceIn(0.04f, 1f)
+                                liveSpectrum[k] = liveSpectrum[k] * 0.6f + target * 0.4f
+                            }
+                        }
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiEmitMs >= 100L) {
+                            lastUiEmitMs = now
+                            onPosition?.invoke(currentTimeSec, durationSec)
+                        }
                     }
                 }
             }
 
+            val stopCheck = { isCancelled() || loopRequested }
+
             if (localFile != null) {
-                AudioDecoders.decodeLocalFile(localFile, startAtSec, isCancelled, frameConsumer)
+                AudioDecoders.decodeLocalFile(localFile, startAtSec, stopCheck, frameConsumer)
             } else if (streamInfo != null) {
                 if (streamInfo.mimeType.contains("webm") || streamInfo.codec.contains("opus", true)) {
                     val cacheTarget = if (startAtSec <= 0.1) File(db.cacheDir, "${song.id}.webm.part") else null
+                    var clean = false
                     AudioDecoders.RangeChunkedInputStream(
                         client = ytm.httpClient,
                         url = streamInfo.url,
@@ -496,46 +677,95 @@ class AudioEngine(
                         knownLength = streamInfo.contentLength,
                         cacheOutputFile = cacheTarget
                     ).use { stream ->
-                        AudioDecoders.decodeWebmOpus(stream, startAtSec, isCancelled, frameConsumer)
+                        AudioDecoders.decodeWebmOpus(stream, startAtSec, stopCheck, frameConsumer)
+                        clean = stream.completedCleanly
                     }
-                    if (cacheTarget != null && cacheTarget.exists() && !isCancelled() && cacheTarget.length() > 64_000) {
-                        val finalCache = File(db.cacheDir, "${song.id}.webm")
-                        runCatching {
-                            if (finalCache.exists()) finalCache.delete()
-                            cacheTarget.renameTo(finalCache)
-                            db.upsertCachedSong(song, finalCache.length())
+                    if (cacheTarget != null && cacheTarget.exists()) {
+                        if (clean && !stopCheck() && cacheTarget.length() > 64_000) {
+                            val finalCache = File(db.cacheDir, "${song.id}.webm")
+                            runCatching {
+                                if (finalCache.exists()) finalCache.delete()
+                                if (cacheTarget.renameTo(finalCache)) {
+                                    db.upsertCachedSong(song, finalCache.length())
+                                    db.enforceCacheLimit(cacheMaxMb)
+                                }
+                            }
+                        } else {
+                            runCatching { cacheTarget.delete() }
                         }
                     }
                 } else {
-                    // Full-length IOS_PRODUCER M4A/AAC (anti-57s): fetch cleanly via HTTP 206 chunks into cache .m4a and decode via JAAD!
+                    // Instant streaming IOS_PRODUCER DASH Fragmented MP4 (anti-57s + background .m4a cache!)
                     val cachedM4a = File(db.cacheDir, "${song.id}.m4a")
-                    val partM4a = File(db.cacheDir, "${song.id}.m4a.part")
+                    val partM4a = if (startAtSec <= 0.1) File(db.cacheDir, "${song.id}.m4a.part") else null
+                    var streamedOk = false
+                    var clean = false
                     AudioDecoders.RangeChunkedInputStream(
                         client = ytm.httpClient,
                         url = streamInfo.url,
                         userAgent = streamInfo.userAgent,
-                        knownLength = streamInfo.contentLength
+                        knownLength = streamInfo.contentLength,
+                        cacheOutputFile = partM4a
                     ).use { stream ->
-                        partM4a.outputStream().use { out ->
-                            val buf = ByteArray(65536)
-                            while (!isCancelled()) {
-                                val r = stream.read(buf)
-                                if (r <= 0) break
-                                out.write(buf, 0, r)
+                        streamedOk = AudioDecoders.decodeFragmentedMp4AacStream(stream, startAtSec, stopCheck, frameConsumer)
+                        clean = stream.completedCleanly
+                    }
+
+                    if (partM4a != null && partM4a.exists()) {
+                        if (streamedOk && clean && !stopCheck() && partM4a.length() > 32_768) {
+                            runCatching {
+                                if (cachedM4a.exists()) cachedM4a.delete()
+                                if (partM4a.renameTo(cachedM4a)) {
+                                    db.upsertCachedSong(song, cachedM4a.length())
+                                    db.enforceCacheLimit(cacheMaxMb)
+                                }
                             }
+                        } else if (streamedOk) {
+                            runCatching { partM4a.delete() }
                         }
                     }
-                    if (!isCancelled() && partM4a.length() > 32_768) {
-                        if (cachedM4a.exists()) cachedM4a.delete()
-                        partM4a.renameTo(cachedM4a)
-                        db.upsertCachedSong(song, cachedM4a.length())
-                        AudioDecoders.decodeMp4AacFile(cachedM4a, startAtSec, isCancelled, frameConsumer)
+
+                    // Graceful fallback ONLY if stream was a rare non-fragmented progressive MP4
+                    if (!streamedOk && !stopCheck()) {
+                        val fallbackPart = File(db.cacheDir, "${song.id}.m4a.part")
+                        var fallbackClean = false
+                        AudioDecoders.RangeChunkedInputStream(
+                            client = ytm.httpClient,
+                            url = streamInfo.url,
+                            userAgent = streamInfo.userAgent,
+                            knownLength = streamInfo.contentLength
+                        ).use { stream ->
+                            fallbackPart.outputStream().use { out ->
+                                val buf = ByteArray(65536)
+                                while (!stopCheck()) {
+                                    val r = stream.read(buf)
+                                    if (r <= 0) break
+                                    out.write(buf, 0, r)
+                                }
+                            }
+                            fallbackClean = stream.completedCleanly
+                        }
+                        if (!stopCheck() && fallbackClean && fallbackPart.length() > 32_768) {
+                            if (cachedM4a.exists()) cachedM4a.delete()
+                            fallbackPart.renameTo(cachedM4a)
+                            db.upsertCachedSong(song, cachedM4a.length())
+                            db.enforceCacheLimit(cacheMaxMb)
+                            AudioDecoders.decodeMp4AacFile(cachedM4a, startAtSec, stopCheck, frameConsumer)
+                        } else {
+                            runCatching { fallbackPart.delete() }
+                        }
                     }
                 }
             }
 
+            if (loopRequested && !isCancelled()) {
+                // Seamless Studio Beat Loop jump
+                playSong(song, loopTargetSec)
+                return
+            }
+
             if (!isCancelled()) {
-                line.drain()
+                runCatching { line.drain() }
                 stopInternalOnly()
                 isPlaying = false
                 onStateChanged?.invoke(false, false, null)

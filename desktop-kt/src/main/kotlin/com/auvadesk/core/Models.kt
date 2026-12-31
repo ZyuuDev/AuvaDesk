@@ -226,7 +226,9 @@ data class StatsSnapshot(
     val weeklyMinutes: List<Int> = List(7) { 0 }, // Mon..Sun
     val activeDaySet: Set<String> = emptySet(),
     val topSongs: List<TopSongStat> = emptyList(),
+    val topSongs28d: List<TopSongStat> = emptyList(),
     val topArtists: List<TopArtistStat> = emptyList(),
+    val streakRecoveredToday: Boolean = false,
     val hourlyPlays: List<Int> = List(24) { 0 },
     val dailyPlays: List<DailyPlayStat> = emptyList(),
     val recentHistory: List<PlayHistoryItem> = emptyList()
@@ -405,7 +407,7 @@ data class AppSettings(
     val lyricsSoftOthers: Boolean = true,
     val lyricsDotsInPauses: Boolean = true,
     val lyricsProvidersOrder: List<String> = listOf(
-        "File", "BetterLyrics", "LrcLib", "lrc.red", "BiniLyrics", "LyricsPlus", "Unison", "Paxsenix", "KuGou"
+        "File", "BetterLyrics", "LrcLib", "LyricsPlus"
     ),
     val romanizeMode: String = "under",
     val romanizeScripts: RomanizeScripts = RomanizeScripts(),
@@ -423,7 +425,6 @@ data class AppSettings(
     val chordKeyLabels: String = "numbers", // letters | numbers | solfege
     val chordSyncPitch: Boolean = false,
     val chordScrollSpeed: Float = 1.0f,
-    val tanyaInSearch: Boolean = true,
     val localFolders: List<String> = emptyList(),
     val autoCheckUpdates: Boolean = true,
     val autoDownloadLiked: Boolean = false,
@@ -488,12 +489,13 @@ data class SavedMixItem(
 
 @Serializable
 data class TebakScoreEntry(
-    val id: Long = 0L,
-    val score: Int,
-    val correctCount: Int,
-    val totalRounds: Int,
-    val snippetSec: Int,
-    val bestStreak: Int,
+    val id: String = "",
+    val score: Int = 0,
+    val correctCount: Int = 0,
+    val totalRounds: Int = 10,
+    val snippetSec: Int = 3,
+    val bestStreak: Int = 0,
+    val avgSec: Double? = null,
     val mode: String = "standard",
     val playedAt: Long = System.currentTimeMillis()
 )

@@ -10,13 +10,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -31,6 +33,7 @@ import com.auvadesk.state.AppController
 import com.auvadesk.ui.components.CoverArtImage
 import com.auvadesk.ui.shaders.liquidGlass
 import com.auvadesk.ui.theme.LocalAuvaPalette
+import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -38,14 +41,12 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.abs
 
 /**
- * Beranda Screen matching ref_01_beranda.png 1:1:
- *  - Left hero: "Lagu jam segini  <hari>, <HH.mm>", giant 2-line greeting ("Selamat\nsore"),
- *    artist summary + track count/minutes, white "Putar" pill + 3 round glass icons (Acak, Antrean, +)
- *  - Right side: 2 light-frosted Liquid Glass widgets ("Kilas balik 2026" & "Belum selesai")
- *    each with 3-cover fanned overlapping stack on the left!
- *  - Shelf tab strip with ONLY ONE right button ("Semua rak")
- *  - Stepped cascading height spine carousel (expanded active card 250dp with 2x2 collage + white circular play button;
- *    adjacent vertical spine cards cascade progressively shorter from 250dp down to 164dp, bottom-aligned!)
+ * Beranda Screen:
+ *  - Left hero: "Lagu jam segini <hari>, <HH.mm>", giant 2-line greeting, artist summary,
+ *    Putar pill + 3 round glass icons (Acak, Antrean, +)
+ *  - Right side: 2 Liquid Glass widgets ("Kilas balik" & "Belum selesai") with fanned 3-cover stacks
+ *  - Shelf tab strip with "Semua rak" button
+ *  - Stepped cascading height spine carousel (bottom-aligned, deduplicated items, single persistent CoverArtImage)
  */
 @Composable
 fun HomeScreen(app: AppController) {
@@ -53,9 +54,17 @@ fun HomeScreen(app: AppController) {
     val scrollState = rememberScrollState()
     var showRecapWidget by remember { mutableStateOf(true) }
 
-    val now = LocalTime.now()
-    val (greetLine1, greetLine2, dayPeriod) = remember(now.hour) {
-        when (now.hour) {
+    // Live 30s clock ticker so greeting and timestamp stay accurate across hours
+    var nowTime by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowTime = LocalTime.now()
+        }
+    }
+
+    val (greetLine1, greetLine2, dayPeriod) = remember(nowTime.hour) {
+        when (nowTime.hour) {
             in 4..10 -> Triple("Selamat", "pagi", "pagi")
             in 11..14 -> Triple("Selamat", "siang", "siang")
             in 15..18 -> Triple("Selamat", "sore", "sore")
@@ -71,16 +80,23 @@ fun HomeScreen(app: AppController) {
         DayOfWeek.SATURDAY -> "Sabtu"
         DayOfWeek.SUNDAY -> "Minggu"
     }
-    val clockStr = now.format(DateTimeFormatter.ofPattern("HH.mm"))
+    val clockStr = nowTime.format(DateTimeFormatter.ofPattern("HH.mm"))
 
     // Build curated "Lagu jam segini" pool from history + liked + home quick picks
     val vibeSongs: List<Song> = remember(app.likedSongs, app.stats.recentHistory, app.homeFeed) {
         val list = mutableListOf<Song>()
-        val seen = HashSet<String>()
-        app.stats.recentHistory.forEach { if (seen.add(it.song.id)) list.add(it.song) }
-        app.likedSongs.forEach { if (seen.add(it.id)) list.add(it) }
+        val seenIds = HashSet<String>()
+        val seenTitles = HashSet<String>()
+        fun addUnique(s: Song) {
+            val normTitle = s.title.trim().lowercase()
+            if (seenIds.add(s.id) && (normTitle.isEmpty() || seenTitles.add(normTitle))) {
+                list.add(s)
+            }
+        }
+        app.stats.recentHistory.forEach { addUnique(it.song) }
+        app.likedSongs.forEach { addUnique(it) }
         app.homeFeed.sections.flatMap { it.items }.filter { it.kind == "song" }.forEach { si ->
-            if (seen.add(si.id)) list.add(Song(si.id, si.title, si.subtitle, durationSec = si.durationSec, thumbnailUrl = si.thumbnailUrl))
+            addUnique(Song(si.id, si.title, si.subtitle, durationSec = si.durationSec, thumbnailUrl = si.thumbnailUrl, explicit = si.explicit))
         }
         list.take(30)
     }
@@ -94,31 +110,95 @@ fun HomeScreen(app: AppController) {
         else "$head${if (extra > 0) ", dan $extra lainnya" else ""}. ${vibeSongs.size} lagu, $totalMin menit."
     }
 
-    // Deduplicated shelf tabs from homeFeed + built-in sections
-    val shelves = remember(app.homeFeed, app.stats, app.likedSongs) {
-        val list = mutableListOf<Pair<String, List<ShelfItem>>>()
-        val seenNames = HashSet<String>()
-        fun addShelf(title: String, items: List<ShelfItem>) {
-            val k = title.trim().lowercase()
-            if (items.isNotEmpty() && seenNames.add(k)) list.add(title to items)
+    // Deduplicated shelf tabs honoring homeShelfOrder & hiddenHomeShelves (and deduplicating items by id + normalized title!)
+    val shelves = remember(
+        app.homeFeed, app.stats, app.likedSongs,
+        app.settings.homeShelfOrder, app.settings.hiddenHomeShelves, app.playlists
+    ) {
+        fun dedupItems(raw: List<ShelfItem>): List<ShelfItem> {
+            val seenIds = HashSet<String>()
+            val seenTitles = HashSet<String>()
+            return raw.filter { item ->
+                val normTitle = item.title.trim().lowercase()
+                seenIds.add(item.id) && (normTitle.isEmpty() || seenTitles.add(normTitle))
+            }
         }
-        app.homeFeed.sections.forEach { sec -> addShelf(sec.title, sec.items) }
-        if (app.stats.topSongs.isNotEmpty()) {
-            addShelf("Paling sering", app.stats.topSongs.map {
+
+        val hidden = app.settings.hiddenHomeShelves
+        val buckets = LinkedHashMap<String, Pair<String, List<ShelfItem>>>()
+
+        // Built-in local shelves keyed by their AllShelves IDs
+        if (app.stats.recentHistory.isNotEmpty()) {
+            val items = dedupItems(app.stats.recentHistory.map {
                 ShelfItem(it.song.id, "song", it.song.title, it.song.artistNames, it.song.thumbnailUrl, it.song.durationSec)
             })
+            if (items.isNotEmpty()) buckets["recent"] = "Baru didengar" to items
         }
+        if (app.stats.topSongs.isNotEmpty()) {
+            val items = dedupItems(app.stats.topSongs.map {
+                ShelfItem(it.song.id, "song", it.song.title, it.song.artistNames, it.song.thumbnailUrl, it.song.durationSec)
+            })
+            if (items.isNotEmpty()) buckets["most_played"] = "Paling sering" to items
+        }
+        val pinnedPlaylists = app.playlists.filter { it.pinned }
+        if (pinnedPlaylists.isNotEmpty()) {
+            val items = dedupItems(pinnedPlaylists.map {
+                ShelfItem(it.id, "playlist", it.title, "${it.songCount} lagu", it.thumbnailUrl)
+            })
+            if (items.isNotEmpty()) buckets["pinned"] = "Disematkan" to items
+        }
+
+        // Map online HomeFeed sections
+        val extraOnline = mutableListOf<Pair<String, List<ShelfItem>>>()
+        app.homeFeed.sections.forEachIndexed { idx, sec ->
+            val items = dedupItems(sec.items)
+            if (items.isEmpty()) return@forEachIndexed
+            val lower = sec.title.lowercase()
+            val mappedKey = when {
+                idx == 0 && !buckets.containsKey("quick_picks") -> "quick_picks"
+                "mix" in lower || "racik" in lower -> "mood_mix"
+                "new" in lower || "rilis" in lower -> "new_releases"
+                "discover" in lower || "temukan" in lower || "lingkaran" in lower -> "discover"
+                else -> null
+            }
+            if (mappedKey != null && !buckets.containsKey(mappedKey)) {
+                buckets[mappedKey] = sec.title to items
+            } else {
+                extraOnline.add(sec.title to items)
+            }
+        }
+
+        val ordered = mutableListOf<Pair<String, List<ShelfItem>>>()
+        val seenNames = HashSet<String>()
+        fun push(title: String, items: List<ShelfItem>) {
+            val k = title.trim().lowercase()
+            if (items.isNotEmpty() && seenNames.add(k)) ordered.add(title to items)
+        }
+
+        // Emit configured shelf order first (skipping hidden shelves)
+        app.settings.homeShelfOrder.forEach { key ->
+            if (key !in hidden) {
+                buckets[key]?.let { (title, items) -> push(title, items) }
+            }
+        }
+        // Append remaining online sections
+        extraOnline.forEach { (title, items) -> push(title, items) }
+        // Append Liked Songs if available
         if (app.likedSongs.isNotEmpty()) {
-            addShelf("Lagu disukai", app.likedSongs.take(15).map {
+            val items = dedupItems(app.likedSongs.take(15).map {
                 ShelfItem(it.id, "song", it.title, it.artistNames, it.thumbnailUrl, it.durationSec)
             })
+            push("Lagu disukai", items)
         }
-        list
+        ordered
     }
 
-    var activeShelfIdx by remember(shelves.size) { mutableStateOf(0) }
-    val activeShelfItems = shelves.getOrNull(activeShelfIdx)?.second.orEmpty()
-    var expandedCardIdx by remember(activeShelfIdx) { mutableStateOf(if (activeShelfItems.size > 2) 2 else 0) }
+    var activeShelfIdx by remember { mutableStateOf(0) }
+    val safeShelfIdx = activeShelfIdx.coerceIn(0, (shelves.lastIndex).coerceAtLeast(0))
+    val activeShelfItems = shelves.getOrNull(safeShelfIdx)?.second.orEmpty()
+    val visibleSpineItems = remember(activeShelfItems) { activeShelfItems.take(14) }
+    var expandedCardIdx by remember(safeShelfIdx) { mutableStateOf(if (visibleSpineItems.size > 2) 2 else 0) }
+    val safeExpandedIdx = expandedCardIdx.coerceIn(0, (visibleSpineItems.lastIndex).coerceAtLeast(0))
 
     Column(
         modifier = Modifier
@@ -131,10 +211,9 @@ fun HomeScreen(app: AppController) {
             modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 26.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            // Left Hero Block
             Column(modifier = Modifier.weight(1f)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Lagu jam segini", color = Color(0xFF7CC4FF), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Text("Lagu jam segini", color = pal.skyBlue, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     Text("$dayName $dayPeriod, $clockStr", color = pal.textSecondary, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(6.dp))
@@ -150,7 +229,6 @@ fun HomeScreen(app: AppController) {
                 Text(topArtistsSummary, color = pal.textSecondary, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(16.dp))
 
-                // Action Row: 1 white Putar pill + 3 round glass icons (Acak, Antrean, +)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier
@@ -166,13 +244,13 @@ fun HomeScreen(app: AppController) {
                         Text("Putar", color = pal.activePillInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
 
-                    RoundGlassAction(Icons.Rounded.Shuffle, "Acak", pal.glassTone, pal.isDark) {
+                    RoundGlassAction(Icons.Rounded.Shuffle, "Acak", pal.glassTone, pal.isDark, pal.textPrimary) {
                         if (vibeSongs.isNotEmpty()) app.playQueue(vibeSongs, 0, shuffled = true)
                     }
-                    RoundGlassAction(Icons.Rounded.PlaylistAdd, "Tambah antrean", pal.glassTone, pal.isDark) {
-                        vibeSongs.take(10).forEach { app.addToQueueEnd(it) }
+                    RoundGlassAction(Icons.Rounded.PlaylistAdd, "Tambah antrean", pal.glassTone, pal.isDark, pal.textPrimary) {
+                        if (vibeSongs.isNotEmpty()) app.addBatchToQueueEnd(vibeSongs.take(10))
                     }
-                    RoundGlassAction(Icons.Rounded.Add, "Simpan sebagai playlist", pal.glassTone, pal.isDark) {
+                    RoundGlassAction(Icons.Rounded.Add, "Simpan sebagai playlist", pal.glassTone, pal.isDark, pal.textPrimary) {
                         if (vibeSongs.isNotEmpty()) {
                             val pl = app.db.createPlaylist("Mix $dayName $dayPeriod")
                             vibeSongs.take(16).forEach { app.db.addSongToPlaylist(pl.id, it) }
@@ -185,7 +263,7 @@ fun HomeScreen(app: AppController) {
 
             Spacer(Modifier.width(24.dp))
 
-            // Right Fanned 3-Cover Light-Frosted Liquid Glass Widgets (matching ref_01_beranda.png)
+            // Right Fanned 3-Cover Liquid Glass Widgets
             Column(
                 modifier = Modifier.width(340.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -209,7 +287,7 @@ fun HomeScreen(app: AppController) {
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Kilas balik", color = pal.textSecondary, fontSize = 11.5.sp)
-                            Text("${LocalDate.now().year}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("${LocalDate.now().year}", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                             Text("$totalMin menit didengar", color = pal.textSecondary, fontSize = 11.5.sp)
                         }
                         Icon(
@@ -225,13 +303,17 @@ fun HomeScreen(app: AppController) {
                     val resumeCovers = remember(app.queue, cur) {
                         (listOf(cur.thumbnailUrl) + app.queue.map { it.thumbnailUrl }).filterNotNull().distinct().take(3)
                     }
+                    val resumeAction = {
+                        if (app.currentSong?.id == cur.id) app.togglePlayPause()
+                        else app.playSong(cur)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp)
                             .liquidGlass(cornerRadius = 24.dp, tone = Color(0xFF9AC5D8), isDark = pal.isDark, alpha = 0.44f, shine = 0.92f)
                             .clip(RoundedCornerShape(24.dp))
-                            .clickable { app.playSong(cur) }
+                            .clickable(onClick = resumeAction)
                             .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -239,21 +321,26 @@ fun HomeScreen(app: AppController) {
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Belum selesai", color = pal.textSecondary, fontSize = 11.5.sp)
-                            Text(cur.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(cur.title, color = pal.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("Lagu ${(app.queueIndex + 1).coerceAtLeast(1)} dari ${app.queue.size.coerceAtLeast(1)}", color = pal.textSecondary, fontSize = 11.5.sp)
                         }
                         Box(
-                            modifier = Modifier.size(38.dp).clip(CircleShape).background(Color.White).clickable { app.togglePlayPause() },
+                            modifier = Modifier.size(38.dp).clip(CircleShape).background(pal.activePillBg).clickable(onClick = resumeAction),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(if (app.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Putar", tint = Color.Black, modifier = Modifier.size(22.dp))
+                            Icon(
+                                if (app.isPlaying && app.currentSong?.id == cur.id) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                "Putar",
+                                tint = pal.activePillInk,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
             }
         }
 
-        // ---- SHELF TAB STRIP + SINGLE "Semua rak" BUTTON (exact ref_01_beranda.png) ----
+        // ---- SHELF TAB STRIP + SINGLE "Semua rak" BUTTON ----
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -264,10 +351,10 @@ fun HomeScreen(app: AppController) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 itemsIndexed(shelves) { idx, (title, _) ->
-                    val sel = idx == activeShelfIdx
+                    val sel = idx == safeShelfIdx
                     Text(
                         text = title,
-                        color = if (sel) Color.White else pal.textPrimary.copy(alpha = 0.56f),
+                        color = if (sel) pal.textPrimary else pal.textPrimary.copy(alpha = 0.50f),
                         fontSize = 18.sp,
                         fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Bold,
                         modifier = Modifier
@@ -285,20 +372,39 @@ fun HomeScreen(app: AppController) {
                     .clickable { app.navigate(NavRoute.AllShelves) }
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text("Semua rak", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("Semua rak", color = pal.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // ---- STEPPED CASCADING HEIGHT SPINE CAROUSEL (bottom-aligned, exact ref_01_beranda.png!) ----
-        if (activeShelfItems.isNotEmpty()) {
+        // ---- STEPPED CASCADING HEIGHT SPINE CAROUSEL ----
+        if (app.homeLoading && visibleSpineItems.isEmpty()) {
+            Box(Modifier.fillMaxWidth().height(262.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = pal.textPrimary, strokeWidth = 2.5.dp)
+            }
+        } else if (visibleSpineItems.isEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(20.dp)).background(pal.cardSurface).padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Beranda belum termuat", color = pal.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Periksa koneksi internet lalu coba muat ulang.", color = pal.textSecondary, fontSize = 13.sp)
+                }
+                Button(
+                    onClick = { app.loadHomeFeed(force = true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = pal.activePillBg, contentColor = pal.activePillInk)
+                ) { Text("Muat ulang", fontWeight = FontWeight.Bold) }
+            }
+        } else {
             LazyRow(
                 modifier = Modifier.fillMaxWidth().height(262.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                itemsIndexed(activeShelfItems.take(14)) { idx, item ->
-                    val isExpanded = idx == expandedCardIdx
-                    val distFromActive = abs(idx - expandedCardIdx)
+                itemsIndexed(visibleSpineItems, key = { idx, item -> "${safeShelfIdx}_${idx}_${item.id}" }) { idx, item ->
+                    val isExpanded = idx == safeExpandedIdx
+                    val distFromActive = abs(idx - safeExpandedIdx)
                     val targetW by animateDpAsState(if (isExpanded) 256.dp else 64.dp, spring(0.82f, 380f))
                     val targetH by animateDpAsState(
                         targetValue = when {
@@ -323,14 +429,17 @@ fun HomeScreen(app: AppController) {
                                 if (isExpanded) app.openShelfItem(item) else expandedCardIdx = idx
                             }
                     ) {
-                        if (isExpanded) {
-                            // Expanded 2x2 collage or full cover + bottom title/subtitle + white play button
-                            CoverArtImage(item.thumbnailUrl, item.title, Modifier.fillMaxSize())
-                            Box(
-                                modifier = Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.82f)))
+                        // Single persistent CoverArtImage prevents reload flicker when expanding/collapsing
+                        CoverArtImage(item.thumbnailUrl, item.title, Modifier.fillMaxSize())
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    if (isExpanded) listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                                    else listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.75f))
                                 )
                             )
+                        )
+                        if (isExpanded) {
                             Row(
                                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(14.dp),
                                 verticalAlignment = Alignment.Bottom
@@ -348,13 +457,6 @@ fun HomeScreen(app: AppController) {
                                 }
                             }
                         } else {
-                            // Collapsed vertical spine card with vertical title label along bottom-left!
-                            CoverArtImage(item.thumbnailUrl, item.title, Modifier.fillMaxSize())
-                            Box(
-                                modifier = Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.75f)))
-                                )
-                            )
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -394,7 +496,7 @@ fun HomeScreen(app: AppController) {
             }
         }
 
-        // ---- BELOW-THE-FOLD SHELVES (Quick shortcuts: Rilis baru, Tangga lagu, Stasiun, + remaining shelves) ----
+        // ---- BELOW-THE-FOLD SHELVES ----
         Spacer(Modifier.height(34.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             QuickExplorePill("Rilis baru untuk kamu", Icons.Rounded.NewReleases) { app.navigate(NavRoute.NewReleases) }
@@ -419,7 +521,7 @@ fun HomeScreen(app: AppController) {
             }
             Spacer(Modifier.height(12.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                itemsIndexed(items.take(12)) { _, item ->
+                itemsIndexed(items.take(12), key = { idx, item -> "${title}_${idx}_${item.id}" }) { _, item ->
                     Column(
                         modifier = Modifier.width(156.dp).clip(RoundedCornerShape(14.dp))
                             .clickable { app.openShelfItem(item) }
@@ -439,7 +541,14 @@ fun HomeScreen(app: AppController) {
 }
 
 @Composable
-private fun RoundGlassAction(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tone: Color, isDark: Boolean, onClick: () -> Unit) {
+private fun RoundGlassAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
+    tone: Color,
+    isDark: Boolean,
+    tint: Color,
+    onClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .size(42.dp)
@@ -448,7 +557,7 @@ private fun RoundGlassAction(icon: androidx.compose.ui.graphics.vector.ImageVect
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, desc, tint = Color.White, modifier = Modifier.size(19.dp))
+        Icon(icon, desc, tint = tint, modifier = Modifier.size(19.dp))
     }
 }
 

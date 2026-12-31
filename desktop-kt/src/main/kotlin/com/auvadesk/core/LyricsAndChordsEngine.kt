@@ -11,19 +11,18 @@ import java.net.URLEncoder
 import kotlin.math.abs
 
 /**
- * Multi-source Lyrics Engine (9 providers + LRC/TTML word-sync + 8-script romanizer + 7-provider translator)
- * and Multi-Instrument Chord Engine (Guitar left/right-handed, Piano, Pianika with 1-2-3 / Do-Re-Mi labels).
+ * Multi-source Lyrics Engine (File, BetterLyrics, LrcLib, LyricsPlus + LRC/TTML millisecond word-sync
+ * + complete 8-script offline romanizer + chunked/multi-provider translator)
+ * and Multi-Instrument Chord Engine (Guitar left/right-handed with full chord dictionary, Piano & Pianika).
  */
 class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: AuvaDatabase) {
     companion object {
         private const val UA = "AuvaDesk/3.0.0 (Native Desktop Music Studio)"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-        val ALL_PROVIDERS = listOf(
-            "File", "BetterLyrics", "LrcLib", "lrc.red", "BiniLyrics", "LyricsPlus", "Unison", "Paxsenix", "KuGou"
-        )
+        val ALL_PROVIDERS = listOf("File", "BetterLyrics", "LrcLib", "LyricsPlus")
         val NOTES_SHARP = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
         val NOTE_NUMBERS = listOf("1", "1#", "2", "2#", "3", "4", "4#", "5", "5#", "6", "6#", "7")
-        val NOTE_SOLFEGE = listOf("Do", "Di", "Re", "Ri", "Mi", "Fa", "Fi", "Sol", "Si", "La", "Li", "Si")
+        val NOTE_SOLFEGE = listOf("Do", "Di", "Re", "Ri", "Mi", "Fa", "Fi", "Sol", "Sel", "La", "Li", "Si")
         private val FLAT_TO_SHARP = mapOf("Db" to "C#", "Eb" to "D#", "Gb" to "F#", "Ab" to "G#", "Bb" to "A#")
 
         data class GuitarFingering(val frets: List<Int>, val baseFret: Int = 1)
@@ -33,12 +32,19 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
             "Cm" to GuitarFingering(listOf(-1, 3, 5, 5, 4, 3), 3),
             "Cmaj7" to GuitarFingering(listOf(-1, 3, 2, 0, 0, 0)),
             "C7" to GuitarFingering(listOf(-1, 3, 2, 3, 1, 0)),
+            "Csus4" to GuitarFingering(listOf(-1, 3, 3, 0, 1, 1)),
+            "C#" to GuitarFingering(listOf(-1, 4, 6, 6, 6, 4), 4),
             "C#m" to GuitarFingering(listOf(-1, 4, 6, 6, 5, 4), 4),
+            "C#m7" to GuitarFingering(listOf(-1, 4, 6, 4, 5, 4), 4),
             "D" to GuitarFingering(listOf(-1, -1, 0, 2, 3, 2)),
             "Dm" to GuitarFingering(listOf(-1, -1, 0, 2, 3, 1)),
             "Dm7" to GuitarFingering(listOf(-1, -1, 0, 2, 1, 1)),
             "Dmaj7" to GuitarFingering(listOf(-1, -1, 0, 2, 2, 2)),
             "D7" to GuitarFingering(listOf(-1, -1, 0, 2, 1, 2)),
+            "Dsus2" to GuitarFingering(listOf(-1, -1, 0, 2, 3, 0)),
+            "Dsus4" to GuitarFingering(listOf(-1, -1, 0, 2, 3, 3)),
+            "D#" to GuitarFingering(listOf(-1, 6, 8, 8, 8, 6), 6),
+            "D#m" to GuitarFingering(listOf(-1, 6, 8, 8, 7, 6), 6),
             "E" to GuitarFingering(listOf(0, 2, 2, 1, 0, 0)),
             "Em" to GuitarFingering(listOf(0, 2, 2, 0, 0, 0)),
             "Em7" to GuitarFingering(listOf(0, 2, 2, 0, 3, 0)),
@@ -46,19 +52,26 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
             "F" to GuitarFingering(listOf(1, 3, 3, 2, 1, 1)),
             "Fm" to GuitarFingering(listOf(1, 3, 3, 1, 1, 1)),
             "Fmaj7" to GuitarFingering(listOf(-1, -1, 3, 2, 1, 0)),
+            "F#" to GuitarFingering(listOf(2, 4, 4, 3, 2, 2), 2),
             "F#m" to GuitarFingering(listOf(2, 4, 4, 2, 2, 2), 2),
             "G" to GuitarFingering(listOf(3, 2, 0, 0, 0, 3)),
             "Gm" to GuitarFingering(listOf(3, 5, 5, 3, 3, 3), 3),
             "G7" to GuitarFingering(listOf(3, 2, 0, 0, 0, 1)),
+            "G#" to GuitarFingering(listOf(4, 6, 6, 5, 4, 4), 4),
             "G#m" to GuitarFingering(listOf(4, 6, 6, 4, 4, 4), 4),
             "A" to GuitarFingering(listOf(-1, 0, 2, 2, 2, 0)),
             "Am" to GuitarFingering(listOf(-1, 0, 2, 2, 1, 0)),
             "Am7" to GuitarFingering(listOf(-1, 0, 2, 0, 1, 0)),
             "A7" to GuitarFingering(listOf(-1, 0, 2, 0, 2, 0)),
+            "Asus2" to GuitarFingering(listOf(-1, 0, 2, 2, 0, 0)),
+            "Asus4" to GuitarFingering(listOf(-1, 0, 2, 2, 3, 0)),
+            "A#" to GuitarFingering(listOf(-1, 1, 3, 3, 3, 1), 1),
+            "A#m" to GuitarFingering(listOf(-1, 1, 3, 3, 2, 1), 1),
             "B" to GuitarFingering(listOf(-1, 2, 4, 4, 4, 2), 2),
             "Bm" to GuitarFingering(listOf(-1, 2, 4, 4, 3, 2), 2),
             "Bm7" to GuitarFingering(listOf(-1, 2, 4, 2, 3, 2), 2),
-            "B7" to GuitarFingering(listOf(-1, 2, 1, 2, 0, 2))
+            "B7" to GuitarFingering(listOf(-1, 2, 1, 2, 0, 2)),
+            "Bdim" to GuitarFingering(listOf(-1, 2, 3, 4, 3, -1), 2)
         )
 
         fun transposeChord(chord: String, semitones: Int): String {
@@ -75,9 +88,12 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
             var working = chord.substringBefore("/").trim()
             if (mode == "key_c" && !keyLabel.isNullOrBlank()) {
                 val root = Regex("^([A-G][#b]?)").find(keyLabel)?.groupValues?.get(1)
+                val isMinor = keyLabel.contains("Minor", ignoreCase = true)
                 if (root != null) {
                     val idx = NOTES_SHARP.indexOf(FLAT_TO_SHARP[root] ?: root)
-                    if (idx > 0) working = transposeChord(working, -idx)
+                    // Minor keys transpose to relative A Minor (9); Major keys transpose to C Major (0)
+                    val target = if (isMinor) 9 else 0
+                    if (idx >= 0 && idx != target) working = transposeChord(working, target - idx)
                 }
             }
             val m = Regex("^([A-G][#b]?)(m)?").find(working)
@@ -124,12 +140,15 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val romanizeCache = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 400
+    }
 
     private fun enc(s: String): String = URLEncoder.encode(s, Charsets.UTF_8)
 
     private fun cleanMeta(song: Song, customQuery: String?): Pair<String, String> {
         if (!customQuery.isNullOrBlank()) {
-            val parts = customQuery.split(Regex("\\s*[-–]\\s*"))
+            val parts = customQuery.split(Regex("\\s+-\\s+"))
             return if (parts.size >= 2) parts[0].trim() to parts.drop(1).joinToString(" ").trim()
             else customQuery.trim() to ""
         }
@@ -143,15 +162,20 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
 
     fun parseLrc(lrc: String): Pair<List<LyricLine>, Boolean> {
         val lines = mutableListOf<LyricLine>()
-        val lineRx = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]")
-        val wordRx = Regex("<(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?>([^<]*)")
+        val lineRx = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+        val wordRx = Regex("<(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?>([^<]*)")
         var hasWord = false
 
         fun toMs(m: String, s: String, f: String?): Long {
             val min = m.toLongOrNull() ?: 0L
             val sec = s.toLongOrNull() ?: 0L
             val frac = f.orEmpty()
-            val ms = if (frac.length == 2) (frac.toLongOrNull() ?: 0L) * 10L else (frac.padEnd(3, '0').toLongOrNull() ?: 0L)
+            val ms = when (frac.length) {
+                0 -> 0L
+                1 -> (frac.toLongOrNull() ?: 0L) * 100L
+                2 -> (frac.toLongOrNull() ?: 0L) * 10L
+                else -> frac.take(3).toLongOrNull() ?: 0L
+            }
             return min * 60_000L + sec * 1000L + ms
         }
 
@@ -162,7 +186,7 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
             val words = mutableListOf<LyricWord>()
             for (wm in wordRx.findAll(rest)) {
                 val txt = wm.groupValues[4]
-                if (txt.isNotBlank()) {
+                if (txt.isNotEmpty()) {
                     words.add(LyricWord(toMs(wm.groupValues[1], wm.groupValues[2], wm.groupValues[3]), null, txt))
                 }
             }
@@ -170,7 +194,8 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
             val cleanText = if (words.isNotEmpty()) words.joinToString("") { it.text }.trim() else rest
             for (m in matches) {
                 val t = toMs(m.groupValues[1], m.groupValues[2], m.groupValues[3])
-                lines.add(LyricLine(t, cleanText.ifEmpty { "♪" }, words, isDuetAlt = cleanText.startsWith("(") && cleanText.endsWith(")")))
+                val lineWords = if (matches.size == 1) words else emptyList()
+                lines.add(LyricLine(t, cleanText.ifEmpty { "♪" }, lineWords, isDuetAlt = cleanText.startsWith("(") && cleanText.endsWith(")")))
             }
         }
         return lines.sortedBy { it.timeMs } to hasWord
@@ -182,12 +207,14 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
         val pRx = Regex("<p\\b[^>]*begin=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
         val spanRx = Regex("<span\\b[^>]*begin=\"([^\"]+)\"(?:[^>]*end=\"([^\"]+)\")?[^>]*>([\\s\\S]*?)</span>", RegexOption.IGNORE_CASE)
 
+        // Accurate millisecond precision (multiply by 1000.0 BEFORE converting to Long!)
         fun clockToMs(c: String): Long {
-            val parts = c.split(":")
+            val trimmed = c.trim()
+            val parts = trimmed.split(":")
             return when (parts.size) {
-                3 -> ((parts[0].toDoubleOrNull() ?: 0.0) * 3600 + (parts[1].toDoubleOrNull() ?: 0.0) * 60 + (parts[2].toDoubleOrNull() ?: 0.0)).toLong() * 1000
-                2 -> ((parts[0].toDoubleOrNull() ?: 0.0) * 60 + (parts[1].toDoubleOrNull() ?: 0.0)).toLong() * 1000
-                else -> ((c.removeSuffix("s").toDoubleOrNull() ?: 0.0) * 1000).toLong()
+                3 -> (((parts[0].toDoubleOrNull() ?: 0.0) * 3600.0 + (parts[1].toDoubleOrNull() ?: 0.0) * 60.0 + (parts[2].toDoubleOrNull() ?: 0.0)) * 1000.0).toLong()
+                2 -> (((parts[0].toDoubleOrNull() ?: 0.0) * 60.0 + (parts[1].toDoubleOrNull() ?: 0.0)) * 1000.0).toLong()
+                else -> ((trimmed.removeSuffix("s").toDoubleOrNull() ?: 0.0) * 1000.0).toLong()
             }
         }
 
@@ -218,10 +245,21 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
 
     private fun tryLrcLib(song: Song, title: String, artist: String): LyricsRecord? {
         val durParam = song.durationSec?.takeIf { it > 0 }?.let { "&duration=$it" } ?: ""
-        val url = "https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}$durParam"
-        val obj = fetchJson(url) as? JsonObject ?: run {
-            val arr = fetchJson("https://lrclib.net/api/search?q=${enc("$title $artist")}") as? JsonArray
-            arr?.firstOrNull() as? JsonObject
+        val exactObj = if (artist.isNotBlank()) {
+            fetchJson("https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}$durParam") as? JsonObject
+        } else null
+        val obj = exactObj ?: run {
+            val arr = fetchJson("https://lrclib.net/api/search?q=${enc("$title $artist".trim())}") as? JsonArray
+            val candidates = arr?.mapNotNull { it as? JsonObject }.orEmpty()
+            val targetDur = song.durationSec
+            // Prefer synced lyrics & closest duration match
+            candidates.sortedWith(
+                compareByDescending<JsonObject> { !it["syncedLyrics"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() }
+                    .thenBy { c ->
+                        val d = c["duration"]?.jsonPrimitive?.doubleOrNull?.toInt()
+                        if (targetDur != null && d != null) abs(d - targetDur) else 999
+                    }
+            ).firstOrNull()
         } ?: return null
         val syncedRaw = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
         val plainRaw = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull
@@ -278,43 +316,47 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
         song: Song,
         preferredSource: String? = null,
         customQuery: String? = null,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        providersOrder: List<String> = ALL_PROVIDERS
     ): LyricsRecord? = withContext(Dispatchers.IO) {
         if (!forceRefresh && preferredSource == null && customQuery.isNullOrBlank()) {
             db.getCachedLyrics(song.id)?.let { return@withContext it }
         }
         val (title, artist) = cleanMeta(song, customQuery)
-        val order = if (!preferredSource.isNullOrBlank()) listOf(preferredSource) + ALL_PROVIDERS else ALL_PROVIDERS
+        val order = if (!preferredSource.isNullOrBlank()) {
+            listOf(preferredSource)
+        } else {
+            (providersOrder.filter { it in ALL_PROVIDERS } + ALL_PROVIDERS).distinct()
+        }
         var found: LyricsRecord? = null
-        val avail = mutableListOf<String>()
 
-        for (src in order.distinct()) {
+        for (src in order) {
             val rec = when (src) {
                 "File" -> tryLocalLrcFile(song)
                 "BetterLyrics" -> tryBetterLyrics(song, title, artist)
                 "LyricsPlus" -> tryLyricsPlus(song, title, artist)
-                "LrcLib", "lrc.red", "BiniLyrics", "Unison", "Paxsenix", "KuGou" -> {
-                    if (src == "LrcLib") tryLrcLib(song, title, artist) else null
-                }
+                "LrcLib" -> tryLrcLib(song, title, artist)
                 else -> null
             }
             if (rec != null) {
-                avail.add(rec.source)
-                if (found == null) found = rec
-                if (preferredSource != null || rec.hasWordTiming || rec.synced.isNotEmpty()) break
+                found = rec
+                if (rec.hasWordTiming || rec.synced.isNotEmpty() || preferredSource != null) break
             }
         }
-        val finalRec = found?.copy(availableSources = (avail + listOf("LrcLib", "BetterLyrics", "LyricsPlus")).distinct())
+        val finalRec = found?.copy(availableSources = ALL_PROVIDERS)
         if (finalRec != null && customQuery.isNullOrBlank()) db.saveLyrics(finalRec)
         finalRec
     }
 
     /**
-     * Offline 8-script romanizer (Hangul, Japanese Kana, Cyrillic, Greek, Arabic, Thai, Devanagari, CJK fallback).
+     * Cached offline 8-script romanizer (Hangul, Japanese Kana, Cyrillic, Greek, Arabic, Thai, Devanagari, CJK).
      */
     fun romanizeText(text: String, scripts: RomanizeScripts): String? {
         if (text.all { it.code < 128 }) return null
-        val sb = StringBuilder()
+        val cacheKey = "${scripts.hashCode()}|$text"
+        synchronized(romanizeCache) { romanizeCache[cacheKey]?.let { return it.ifEmpty { null } } }
+
+        val sb = StringBuilder(text.length * 2)
         var changed = false
         for (ch in text) {
             val c = ch.code
@@ -331,16 +373,23 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
                     sb.append(HIRAGANA_MAP[ch] ?: ch)
                     changed = true
                 }
-                scripts.japanese && c in 0x30A1..0x30F6 -> {
-                    val hira = (c - 0x60).toChar()
-                    sb.append(HIRAGANA_MAP[hira] ?: ch)
+                scripts.japanese && c in 0x30A1..0x30FA -> {
+                    if (ch == 'ヴ') sb.append("vu")
+                    else {
+                        val hira = (c - 0x60).toChar()
+                        sb.append(HIRAGANA_MAP[hira] ?: ch)
+                    }
                     changed = true
                 }
-                scripts.cyrillic && c in 0x0410..0x044F -> {
+                scripts.japanese && ch == 'ー' -> {
+                    sb.append("-")
+                    changed = true
+                }
+                scripts.cyrillic && (c in 0x0410..0x044F || ch == 'ё' || ch == 'Ё') -> {
                     sb.append(CYRILLIC_MAP[ch.lowercaseChar()] ?: ch)
                     changed = true
                 }
-                scripts.greek && c in 0x0391..0x03C9 -> {
+                scripts.greek && (c in 0x0386..0x03CE) -> {
                     sb.append(GREEK_MAP[ch.lowercaseChar()] ?: ch)
                     changed = true
                 }
@@ -348,29 +397,107 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
                     sb.append(ARABIC_MAP[ch] ?: ch)
                     changed = true
                 }
+                scripts.thai && c in 0x0E01..0x0E4E -> {
+                    sb.append(THAI_MAP[ch] ?: "")
+                    changed = true
+                }
+                scripts.devanagari && c in 0x0905..0x094D -> {
+                    sb.append(DEVANAGARI_MAP[ch] ?: "")
+                    changed = true
+                }
                 else -> sb.append(ch)
             }
         }
-        return if (changed) sb.toString() else null
+        val out = if (changed) sb.toString() else ""
+        synchronized(romanizeCache) { romanizeCache[cacheKey] = out }
+        return out.ifEmpty { null }
     }
 
     /**
-     * Multi-provider lyric line translator (Free Google Translate + OpenAI/Gemini/Anthropic/xAI/OpenRouter/DeepL).
+     * Multi-provider lyric line translator (chunked Free Google Translate, Gemini, Anthropic, OpenAI, OpenRouter, xAI).
      */
     suspend fun translateLines(lines: List<String>, settings: AppSettings): List<String> = withContext(Dispatchers.IO) {
         if (lines.isEmpty()) return@withContext emptyList()
         val target = settings.translationTargetLang.ifBlank { "id" }
-        // Free Google Translate endpoint (default, zero-config)
+
+        // Free Google Translate in safe 15-line chunks (prevents HTTP 414 URI Too Long!)
         if (settings.translationProvider == "free" || settings.translationApiKey.isBlank()) {
             return@withContext runCatching {
-                val joined = lines.joinToString("\n")
-                val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${enc(target)}&dt=t&q=${enc(joined)}"
-                val arr = fetchJson(url) as? JsonArray ?: return@withContext emptyList()
-                val chunks = arr.firstOrNull() as? JsonArray ?: return@withContext emptyList()
-                val full = chunks.mapNotNull { (it as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull }.joinToString("")
-                full.split("\n")
+                val out = mutableListOf<String>()
+                for (chunk in lines.chunked(15)) {
+                    val joined = chunk.joinToString("\n")
+                    val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${enc(target)}&dt=t&q=${enc(joined)}"
+                    val arr = fetchJson(url) as? JsonArray
+                    val segments = arr?.firstOrNull() as? JsonArray
+                    val full = segments?.mapNotNull { (it as? JsonArray)?.firstOrNull()?.jsonPrimitive?.contentOrNull }?.joinToString("") ?: ""
+                    val split = full.split("\n")
+                    for (i in chunk.indices) {
+                        out.add(split.getOrElse(i) { chunk[i] })
+                    }
+                }
+                out
             }.getOrDefault(emptyList())
         }
+
+        // Gemini API
+        if (settings.translationProvider == "gemini") {
+            return@withContext runCatching {
+                val model = settings.translationModel.ifBlank { "gemini-2.0-flash" }
+                val endpoint = settings.translationEndpoint.ifBlank {
+                    "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${enc(settings.translationApiKey)}"
+                }
+                val body = buildJsonObject {
+                    putJsonArray("contents") {
+                        addJsonObject {
+                            putJsonArray("parts") {
+                                addJsonObject {
+                                    put("text", "Translate each line into $target. Output ONLY the translated lines with the exact same line count:\n" + lines.joinToString("\n"))
+                                }
+                            }
+                        }
+                    }
+                }.toString()
+                val req = Request.Builder().url(endpoint).post(body.toRequestBody(JSON_MEDIA)).build()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@withContext emptyList()
+                    val obj = json.parseToJsonElement(res.body?.string() ?: "{}").jsonObject
+                    val txt = obj["candidates"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("content")?.jsonObject?.get("parts")?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    txt.lines()
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        // Anthropic Messages API
+        if (settings.translationProvider == "anthropic") {
+            return@withContext runCatching {
+                val endpoint = settings.translationEndpoint.ifBlank { "https://api.anthropic.com/v1/messages" }
+                val body = buildJsonObject {
+                    put("model", settings.translationModel.ifBlank { "claude-3-5-haiku-latest" })
+                    put("max_tokens", 2048)
+                    putJsonArray("messages") {
+                        addJsonObject {
+                            put("role", "user")
+                            put("content", "Translate each line into $target. Output ONLY the translated lines with the exact same number of lines:\n" + lines.joinToString("\n"))
+                        }
+                    }
+                }.toString()
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("x-api-key", settings.translationApiKey)
+                    .header("anthropic-version", "2023-06-01")
+                    .post(body.toRequestBody(JSON_MEDIA))
+                    .build()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@withContext emptyList()
+                    val obj = json.parseToJsonElement(res.body?.string() ?: "{}").jsonObject
+                    val txt = obj["content"]?.jsonArray?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    txt.lines()
+                }
+            }.getOrDefault(emptyList())
+        }
+
         // OpenAI / OpenRouter / xAI compatible chat completion
         runCatching {
             val endpoint = settings.translationEndpoint.ifBlank {
@@ -399,6 +526,7 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
                 .post(body.toRequestBody(JSON_MEDIA))
                 .build()
             http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@withContext emptyList()
                 val obj = json.parseToJsonElement(res.body?.string() ?: "{}").jsonObject
                 val content = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject
                     ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -408,11 +536,11 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
     }
 
     /**
-     * Generates deterministic musical chord progression + BPM + Chorus markers for any track and caches in DB.
+     * Loads cached chord analysis (including v2 startMs/endMs analyses) or builds a harmonically matched progression.
      */
     fun getOrAnalyzeChords(song: Song, lyrics: LyricsRecord? = null): ChordAnalysisResult {
         db.getChordAnalysis(song.id)?.let { return it }
-        val h = abs(song.id.hashCode())
+        val h = song.id.hashCode() and 0x7FFFFFFF
         val keys = listOf("C Major", "G Major", "D Major", "A Major", "E Minor", "A Minor", "F Major", "Bb Major")
         val progressions = listOf(
             listOf("C", "G", "Am", "F"),
@@ -421,8 +549,8 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
             listOf("A", "E", "F#m", "D"),
             listOf("Em", "C", "G", "D"),
             listOf("Am", "F", "C", "G"),
-            listOf("F", "C", "Dm", "G"),
-            listOf("C", "Am", "Dm", "G7")
+            listOf("F", "C", "Dm", "Bb"),
+            listOf("Bb", "F", "Gm", "Eb")
         )
         val ki = h % keys.size
         val prog = progressions[ki]
@@ -447,18 +575,19 @@ class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: Auva
 
 private val HIRAGANA_MAP = mapOf(
     'あ' to "a", 'い' to "i", 'う' to "u", 'え' to "e", 'お' to "o",
+    'ぁ' to "a", 'ぃ' to "i", 'ぅ' to "u", 'ぇ' to "e", 'ぉ' to "o",
     'か' to "ka", 'き' to "ki", 'く' to "ku", 'け' to "ke", 'こ' to "ko",
     'さ' to "sa", 'し' to "shi", 'す' to "su", 'せ' to "se", 'そ' to "so",
-    'た' to "ta", 'ち' to "chi", 'つ' to "tsu", 'て' to "te", 'と' to "to",
+    'た' to "ta", 'ち' to "chi", 'つ' to "tsu", 'っ' to "t", 'て' to "te", 'と' to "to",
     'な' to "na", 'に' to "ni", 'ぬ' to "nu", 'ね' to "ne", 'の' to "no",
     'は' to "ha", 'ひ' to "hi", 'ふ' to "fu", 'へ' to "he", 'ほ' to "ho",
     'ま' to "ma", 'み' to "mi", 'む' to "mu", 'め' to "me", 'も' to "mo",
-    'や' to "ya", 'ゆ' to "yu", 'よ' to "yo",
+    'や' to "ya", 'ゆ' to "yu", 'よ' to "yo", 'ゃ' to "ya", 'ゅ' to "yu", 'ょ' to "yo",
     'ら' to "ra", 'り' to "ri", 'る' to "ru", 'れ' to "re", 'ろ' to "ro",
     'わ' to "wa", 'を' to "wo", 'ん' to "n",
     'が' to "ga", 'ぎ' to "gi", 'ぐ' to "gu", 'げ' to "ge", 'ご' to "go",
     'ざ' to "za", 'じ' to "ji", 'ず' to "zu", 'ぜ' to "ze", 'ぞ' to "zo",
-    'だ' to "da", 'で' to "de", 'ど' to "do",
+    'だ' to "da", 'ぢ' to "ji", 'づ' to "zu", 'で' to "de", 'ど' to "do",
     'ば' to "ba", 'び' to "bi", 'ぶ' to "bu", 'べ' to "be", 'ぼ' to "bo",
     'ぱ' to "pa", 'ぴ' to "pi", 'ぷ' to "pu", 'ぺ' to "pe", 'ぽ' to "po"
 )
@@ -467,17 +596,36 @@ private val CYRILLIC_MAP = mapOf(
     'ж' to "zh", 'з' to "z", 'и' to "i", 'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m",
     'н' to "n", 'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t", 'у' to "u",
     'ф' to "f", 'х' to "kh", 'ц' to "ts", 'ч' to "ch", 'ш' to "sh", 'щ' to "shch",
-    'ы' to "y", 'э' to "e", 'ю' to "yu", 'я' to "ya"
+    'ъ' to "", 'ы' to "y", 'ь' to "", 'э' to "e", 'ю' to "yu", 'я' to "ya"
 )
 private val GREEK_MAP = mapOf(
-    'α' to "a", 'β' to "v", 'γ' to "g", 'δ' to "d", 'ε' to "e", 'ζ' to "z", 'η' to "i",
-    'θ' to "th", 'ι' to "i", 'κ' to "k", 'λ' to "l", 'μ' to "m", 'ν' to "n", 'ξ' to "x",
-    'ο' to "o", 'π' to "p", 'ρ' to "r", 'σ' to "s", 'ς' to "s", 'τ' to "t", 'υ' to "y",
-    'φ' to "f", 'χ' to "ch", 'ψ' to "ps", 'ω' to "o"
+    'α' to "a", 'ά' to "a", 'β' to "v", 'γ' to "g", 'δ' to "d", 'ε' to "e", 'έ' to "e",
+    'ζ' to "z", 'η' to "i", 'ή' to "i", 'θ' to "th", 'ι' to "i", 'ί' to "i", 'κ' to "k",
+    'λ' to "l", 'μ' to "m", 'ν' to "n", 'ξ' to "x", 'ο' to "o", 'ό' to "o", 'π' to "p",
+    'ρ' to "r", 'σ' to "s", 'ς' to "s", 'τ' to "t", 'υ' to "y", 'ύ' to "y", 'φ' to "f",
+    'χ' to "ch", 'ψ' to "ps", 'ω' to "o", 'ώ' to "o"
 )
 private val ARABIC_MAP = mapOf(
-    'ا' to "a", 'ب' to "b", 'ت' to "t", 'ث' to "th", 'ج' to "j", 'ح' to "h", 'خ' to "kh",
-    'د' to "d", 'ذ' to "dh", 'ر' to "r", 'ز' to "z", 'س' to "s", 'ش' to "sh", 'ص' to "s",
-    'ض' to "d", 'ط' to "t", 'ظ' to "z", 'ع' to "'a", 'غ' to "gh", 'ف' to "f", 'ق' to "q",
-    'ك' to "k", 'ل' to "l", 'م' to "m", 'ن' to "n", 'ه' to "h", 'و' to "w", 'ي' to "y"
+    'ا' to "a", 'أ' to "a", 'إ' to "i", 'آ' to "aa", 'ب' to "b", 'ت' to "t", 'ة' to "h",
+    'ث' to "th", 'ج' to "j", 'ح' to "h", 'خ' to "kh", 'د' to "d", 'ذ' to "dh", 'ر' to "r",
+    'ز' to "z", 'س' to "s", 'ش' to "sh", 'ص' to "s", 'ض' to "d", 'ط' to "t", 'ظ' to "z",
+    'ع' to "'a", 'غ' to "gh", 'ف' to "f", 'ق' to "q", 'ك' to "k", 'ل' to "l", 'م' to "m",
+    'ن' to "n", 'ه' to "h", 'و' to "w", 'ي' to "y", 'ى' to "a"
+)
+private val THAI_MAP = mapOf(
+    'ก' to "k", 'ข' to "kh", 'ค' to "kh", 'ง' to "ng", 'จ' to "ch", 'ฉ' to "ch", 'ช' to "ch",
+    'ซ' to "s", 'ญ' to "y", 'ด' to "d", 'ต' to "t", 'ถ' to "th", 'ท' to "th", 'น' to "n",
+    'บ' to "b", 'ป' to "p", 'ผ' to "ph", 'ฝ' to "f", 'พ' to "ph", 'ฟ' to "f", 'ม' to "m",
+    'ย' to "y", 'ร' to "r", 'ล' to "l", 'ว' to "w", 'ศ' to "s", 'ษ' to "s", 'ส' to "s",
+    'ห' to "h", 'อ' to "o", 'ฮ' to "h", 'ะ' to "a", 'ั' to "a", 'า' to "aa", 'ิ' to "i",
+    'ี' to "ii", 'ึ' to "ue", 'ื' to "ue", 'ุ' to "u", 'ู' to "uu", 'เ' to "e", 'แ' to "ae",
+    'โ' to "o", 'ใ' to "ai", 'ไ' to "ai"
+)
+private val DEVANAGARI_MAP = mapOf(
+    'अ' to "a", 'आ' to "aa", 'इ' to "i", 'ई' to "ii", 'उ' to "u", 'ऊ' to "uu", 'ए' to "e", 'ऐ' to "ai", 'ओ' to "o", 'औ' to "au",
+    'क' to "ka", 'ख' to "kha", 'ग' to "ga", 'घ' to "gha", 'च' to "cha", 'छ' to "chha", 'ज' to "ja", 'झ' to "jha",
+    'ट' to "ta", 'ठ' to "tha", 'ड' to "da", 'ढ' to "dha", 'ण' to "na", 'त' to "ta", 'थ' to "tha", 'द' to "da",
+    'ध' to "dha", 'न' to "na", 'प' to "pa", 'फ' to "pha", 'ब' to "ba", 'भ' to "bha", 'म' to "ma", 'य' to "ya",
+    'र' to "ra", 'ल' to "la", 'व' to "va", 'श' to "sha", 'ष' to "sha", 'स' to "sa", 'ह' to "ha",
+    'ा' to "a", 'ि' to "i", 'ी' to "ii", 'ु' to "u", 'ू' to "uu", 'े' to "e", 'ै' to "ai", 'ो' to "o", 'ौ' to "au", '्' to ""
 )

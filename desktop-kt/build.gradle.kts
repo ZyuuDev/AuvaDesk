@@ -48,8 +48,11 @@ compose.desktop {
 
         jvmArgs += listOf(
             "-Xms32m",
-            "-Xmx512m",
+            "-Xmx384m",
             "-XX:+UseG1GC",
+            "-XX:MaxHeapFreeRatio=25",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:G1PeriodicGCInterval=15000",
             "-Dsun.java2d.uiScale.enabled=true"
         )
 
@@ -60,6 +63,7 @@ compose.desktop {
             description = "AuvaDesk Native Desktop Music Studio"
             vendor = "ZyuuDev"
             copyright = "Copyright (c) 2026 Arrasyd Nanda Fairuz (ZyuuDev)"
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("app-resources"))
 
             includeAllModules = false
             modules(
@@ -83,7 +87,7 @@ compose.desktop {
                 upgradeUuid = "9a3d5c1e-7b2f-4e8a-9c41-auvadesk3000".take(36).let {
                     "9a3d5c1e-7b2f-4e8a-9c41-0a1b2c3d4e5f"
                 }
-                val iconIco = project.file("../assets/icon.ico")
+                val iconIco = project.file("../build/icon.ico")
                 if (iconIco.exists()) {
                     iconFile.set(iconIco)
                 }

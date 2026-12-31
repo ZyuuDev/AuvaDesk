@@ -5,6 +5,8 @@ import java.io.File
 
 object PublishConfigManager {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
+    @Volatile private var cachedConfig: PublishConfig? = null
+    @Volatile private var cachedDirKey: String? = null
 
     fun getAppDataDir(): File {
         val override = System.getProperty("auvadesk.dataDir")?.takeIf { it.isNotBlank() }
@@ -31,13 +33,21 @@ object PublishConfigManager {
 
     fun getConfig(): PublishConfig {
         val dataDir = getAppDataDir()
+        val dirKey = dataDir.absolutePath
+        cachedConfig?.let { if (cachedDirKey == dirKey) return it }
+
         val local = readJsonSafe(File(dataDir, "publish-config.local.json"))
-        val candidates = listOf(
-            File("resources/publish-config.local.json"),
-            File("../resources/publish-config.local.json"),
-            File("resources/publish-config.json"),
-            File("../resources/publish-config.json")
-        )
+        val resDir = System.getProperty("compose.application.resources.dir")?.let { File(it) }
+        val candidates = buildList {
+            if (resDir != null) {
+                add(File(resDir, "publish-config.local.json"))
+                add(File(resDir, "publish-config.json"))
+            }
+            add(File("resources/publish-config.local.json"))
+            add(File("../resources/publish-config.local.json"))
+            add(File("resources/publish-config.json"))
+            add(File("../resources/publish-config.json"))
+        }
         val devLocal = candidates.firstNotNullOfOrNull { readJsonSafe(it) }
 
         fun pick(env: String?, a: String?, b: String?, fallback: String): String =
@@ -46,7 +56,7 @@ object PublishConfigManager {
                 ?: b?.trim()?.takeIf { it.isNotEmpty() }
                 ?: fallback
 
-        return PublishConfig(
+        val resolved = PublishConfig(
             googleOAuthClientId = pick(
                 System.getenv("AUVA_GOOGLE_CLIENT_ID"),
                 local?.googleOAuthClientId,
@@ -72,12 +82,16 @@ object PublishConfigManager {
                 "AuvaDesk"
             )
         )
+        cachedConfig = resolved
+        cachedDirKey = dirKey
+        return resolved
     }
 
     fun saveLocalOverride(cfg: PublishConfig) {
         val f = File(getAppDataDir(), "publish-config.local.json")
         f.parentFile?.mkdirs()
         f.writeText(json.encodeToString(PublishConfig.serializer(), cfg), Charsets.UTF_8)
+        cachedConfig = null
     }
 
     fun isOAuthConfigured(): Boolean {

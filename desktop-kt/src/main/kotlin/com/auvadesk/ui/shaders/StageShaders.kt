@@ -6,14 +6,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import kotlinx.coroutines.delay
 import org.jetbrains.skia.*
 import kotlin.math.sin
 
 /**
  * Mode Panggung (Stage Mode) GPU SKSL Shaders:
- *  - Audio-reactive edge fire (`burn`), folded cloth aurora (`veil`), vibrating edge string (`string`)
+ *  - Audio-reactive edge fire (`burn`), folded cloth aurora (`veil`)
  *  - Volumetric stage concert light beams (`beams`) driven by bass/mid/treble
+ *
+ * Driven purely in the draw phase via SharedAnimationClock + lambda audio meter providers
+ * with deterministic .use{} disposal (0 recompositions/sec, 0 native Skia leaks).
  */
 object StageSkslShaders {
     private const val NOISE_FN = """
@@ -160,39 +162,38 @@ fun StageEdgeGlowOverlay(
     style: String, // "burn" | "veil" | "off"
     strength: Float,
     accentColor: Color,
-    bass: Float,
-    mid: Float,
-    treble: Float,
+    bassProvider: () -> Float,
+    midProvider: () -> Float,
+    trebleProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     if (style == "off" || strength <= 0.02f) return
-    var t by remember { mutableStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(16L)
-            t += 0.016f
-        }
-    }
+    val timeProvider = rememberVSyncTimeProvider(enabled = true)
     Canvas(modifier = modifier) {
         val eff = if (style == "veil") StageSkslShaders.edgeVeilEffect else StageSkslShaders.edgeBurnEffect
         eff ?: return@Canvas
+        val t = timeProvider()
+        val bass = bassProvider()
+        val mid = midProvider()
+        val treble = trebleProvider()
         drawIntoCanvas { canvas ->
-            val b = RuntimeShaderBuilder(eff)
-            b.uniform("dim", size.width, size.height)
-            b.uniform("px", density)
-            b.uniform("t", t)
-            b.uniform("power", strength.coerceIn(0.1f, 1.2f))
-            b.uniform("beat", bass.coerceIn(0.1f, 1f), mid.coerceIn(0.1f, 1f), treble.coerceIn(0.1f, 1f), 0f)
-            b.uniform("hot", 1.0f, 0.96f, 0.88f)
-            b.uniform("full", accentColor.red, accentColor.green, accentColor.blue)
-            b.uniform("deep", accentColor.red * 0.4f, accentColor.green * 0.35f, accentColor.blue * 0.55f)
-            val sh = b.makeShader()
-            Paint().use { p ->
-                p.shader = sh
-                p.blendMode = BlendMode.SCREEN
-                canvas.nativeCanvas.drawRect(Rect.makeWH(size.width, size.height), p)
+            RuntimeShaderBuilder(eff).use { b ->
+                b.uniform("dim", size.width, size.height)
+                b.uniform("px", density)
+                b.uniform("t", t)
+                b.uniform("power", strength.coerceIn(0.1f, 1.2f))
+                b.uniform("beat", bass.coerceIn(0.1f, 1f), mid.coerceIn(0.1f, 1f), treble.coerceIn(0.1f, 1f), 0f)
+                b.uniform("hot", 1.0f, 0.96f, 0.88f)
+                b.uniform("full", accentColor.red, accentColor.green, accentColor.blue)
+                b.uniform("deep", accentColor.red * 0.4f, accentColor.green * 0.35f, accentColor.blue * 0.55f)
+                b.makeShader().use { sh ->
+                    Paint().use { p ->
+                        p.shader = sh
+                        p.blendMode = BlendMode.SCREEN
+                        canvas.nativeCanvas.drawRect(Rect.makeWH(size.width, size.height), p)
+                    }
+                }
             }
-            sh.close()
         }
     }
 }
@@ -200,35 +201,32 @@ fun StageEdgeGlowOverlay(
 @Composable
 fun StageConcertBeamsOverlay(
     accentColor: Color,
-    power: Float,
+    powerProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
-    var t by remember { mutableStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(16L)
-            t += 0.016f
-        }
-    }
+    val timeProvider = rememberVSyncTimeProvider(enabled = true)
     Canvas(modifier = modifier) {
         val eff = StageSkslShaders.stageBeamsEffect ?: return@Canvas
+        val t = timeProvider()
+        val power = powerProvider()
         drawIntoCanvas { canvas ->
-            val b = RuntimeShaderBuilder(eff)
-            b.uniform("left", size.width * 0.14f, -20f)
-            b.uniform("right", size.width * 0.86f, -20f)
-            b.uniform("to", size.width * (0.50f + 0.08f * sin(t * 0.45f)), size.height * 0.66f)
-            b.uniform("warm", 1.0f, 0.84f, 0.62f)
-            b.uniform("tint", accentColor.red, accentColor.green, accentColor.blue)
-            b.uniform("power", power.coerceIn(0.2f, 1.3f))
-            b.uniform("t", t)
-            b.uniform("u", density)
-            val sh = b.makeShader()
-            Paint().use { p ->
-                p.shader = sh
-                p.blendMode = BlendMode.SCREEN
-                canvas.nativeCanvas.drawRect(Rect.makeWH(size.width, size.height), p)
+            RuntimeShaderBuilder(eff).use { b ->
+                b.uniform("left", size.width * 0.14f, -20f)
+                b.uniform("right", size.width * 0.86f, -20f)
+                b.uniform("to", size.width * (0.50f + 0.08f * sin(t * 0.45f)), size.height * 0.66f)
+                b.uniform("warm", 1.0f, 0.84f, 0.62f)
+                b.uniform("tint", accentColor.red, accentColor.green, accentColor.blue)
+                b.uniform("power", power.coerceIn(0.2f, 1.3f))
+                b.uniform("t", t)
+                b.uniform("u", density)
+                b.makeShader().use { sh ->
+                    Paint().use { p ->
+                        p.shader = sh
+                        p.blendMode = BlendMode.SCREEN
+                        canvas.nativeCanvas.drawRect(Rect.makeWH(size.width, size.height), p)
+                    }
+                }
             }
-            sh.close()
         }
     }
 }

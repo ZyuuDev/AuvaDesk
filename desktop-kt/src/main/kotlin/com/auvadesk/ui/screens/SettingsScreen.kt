@@ -25,21 +25,24 @@ import com.auvadesk.state.AppController
 import com.auvadesk.ui.components.DynamicIslandVisualContent
 import com.auvadesk.ui.components.MiniPlayerVisualContent
 import com.auvadesk.ui.theme.LocalAuvaPalette
+import com.auvadesk.ui.theme.auvaSwitchColors
+import com.auvadesk.ui.theme.auvaTextFieldColors
+import com.auvadesk.ui.theme.trackTextInputFocus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.awt.Desktop
 import java.io.File
+import java.net.URI
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
 /**
- * Pengaturan Screen matching ref_11_pengaturan_real.png 1:1:
- *  - Left tall borderless cover-tinted nav panel with search box ("Cari di pengaturan") and exact 5 divider groups:
- *    Group 1: Tampilan, Beranda, Lirik, Dynamic Island, Pemutar mini
- *    Group 2: Pemutaran, Suara >, Performa >
- *    Group 3: Konten, Privasi dan riwayat
- *    Group 4: Jendela dan Windows, Penyimpanan, Cadangan
- *    Group 5: Akun >, Impor playlist >, Tentang
- *  - Right borderless group cards, live Dynamic Island & Pemutar Mini previews, Backup/Restore + Undo,
- *    Open-source Licenses viewer, PC Diagnostics, and GitHub Releases Updater!
+ * Pengaturan Screen:
+ *  - Left nav panel with keyword search across all 5 grouped sections
+ *  - Right borderless group cards, live Dynamic Island & Pemutar Mini previews,
+ *    translation API/language config, async Backup/Restore + Undo reloading settings,
+ *    PC Diagnostics, Open-source Licenses, and GitHub Releases Updater with download link.
  */
 @Composable
 fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
@@ -49,25 +52,38 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
     var search by remember { mutableStateOf("") }
     val s = app.settings
 
-    data class NavEntry(val id: String, val label: String, val icon: ImageVector, val group: Int, val externalRoute: NavRoute? = null)
-    val navEntries = listOf(
-        NavEntry("appearance", "Tampilan", Icons.Rounded.Contrast, 0),
-        NavEntry("home", "Beranda", Icons.Rounded.Home, 0),
-        NavEntry("lyrics", "Lirik", Icons.Rounded.ChatBubbleOutline, 0),
-        NavEntry("island", "Dynamic Island", Icons.Rounded.Dock, 0),
-        NavEntry("mini", "Pemutar mini", Icons.Rounded.PictureInPictureAlt, 0),
-        NavEntry("playback", "Pemutaran", Icons.Rounded.PlayArrow, 1),
-        NavEntry("sound", "Suara", Icons.Rounded.GraphicEq, 1, NavRoute.Sound),
-        NavEntry("perf", "Performa", Icons.Rounded.Bolt, 1, NavRoute.Performance),
-        NavEntry("content", "Konten", Icons.Rounded.Language, 2),
-        NavEntry("privacy", "Privasi dan riwayat", Icons.Rounded.Shield, 2),
-        NavEntry("windows", "Jendela dan Windows", Icons.Rounded.DesktopWindows, 3),
-        NavEntry("storage", "Penyimpanan", Icons.Rounded.Storage, 3),
-        NavEntry("backup", "Cadangan", Icons.Rounded.CloudDone, 3),
-        NavEntry("account", "Akun", Icons.Rounded.PersonOutline, 4, NavRoute.Account),
-        NavEntry("import", "Impor playlist", Icons.Rounded.FileUpload, 4, NavRoute.ImportPlaylist),
-        NavEntry("about", "Tentang", Icons.Rounded.Info, 4)
+    data class NavEntry(
+        val id: String,
+        val label: String,
+        val icon: ImageVector,
+        val group: Int,
+        val keywords: String,
+        val externalRoute: NavRoute? = null
     )
+    val navEntries = listOf(
+        NavEntry("appearance", "Tampilan", Icons.Rounded.Contrast, 0, "tema gelap terang oled liquid glass blur skala layar santai panggung"),
+        NavEntry("home", "Beranda", Icons.Rounded.Home, 0, "rak urutan reff chorus"),
+        NavEntry("lyrics", "Lirik", Icons.Rounded.ChatBubbleOutline, 0, "romanisasi terjemahan translate gemini openai claude rata"),
+        NavEntry("island", "Dynamic Island", Icons.Rounded.Dock, 0, "pil melayang skin posisi obs capture"),
+        NavEntry("mini", "Pemutar mini", Icons.Rounded.PictureInPictureAlt, 0, "kartu ringkas sampul melayang"),
+        NavEntry("playback", "Pemutaran", Icons.Rounded.PlayArrow, 1, "kualitas audio hifi autoplay acak antrean tidur headphone"),
+        NavEntry("sound", "Suara", Icons.Rounded.GraphicEq, 1, "eq equalizer reverb bass 8d lofi pitch kecepatan output", NavRoute.Sound),
+        NavEntry("perf", "Performa", Icons.Rounded.Bolt, 1, "hemat seimbang jernih baterai fps gpu", NavRoute.Performance),
+        NavEntry("content", "Konten", Icons.Rounded.Language, 2, "negara bahasa eksplisit tangga lagu"),
+        NavEntry("privacy", "Privasi dan riwayat", Icons.Rounded.Shield, 2, "riwayat putar pencarian hapus"),
+        NavEntry("windows", "Jendela dan Windows", Icons.Rounded.DesktopWindows, 3, "tray startup media keys"),
+        NavEntry("storage", "Penyimpanan", Icons.Rounded.Storage, 3, "sqlite database cache unduhan offline"),
+        NavEntry("backup", "Cadangan", Icons.Rounded.CloudDone, 3, "backup restore pulihkan undo ekspor"),
+        NavEntry("account", "Akun", Icons.Rounded.PersonOutline, 4, "profil google oauth chrome", NavRoute.Account),
+        NavEntry("import", "Impor playlist", Icons.Rounded.FileUpload, 4, "csv m3u spotify apple youtube", NavRoute.ImportPlaylist),
+        NavEntry("about", "Tentang", Icons.Rounded.Info, 4, "versi pembaruan update github lisensi diagnostik")
+    )
+
+    val filteredNav = remember(search) {
+        val q = search.trim()
+        if (q.isEmpty()) navEntries
+        else navEntries.filter { it.label.contains(q, true) || it.keywords.contains(q, true) }
+    }
 
     Row(
         modifier = Modifier
@@ -75,7 +91,7 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
             .padding(start = 88.dp, end = 28.dp, top = 74.dp, bottom = 112.dp),
         horizontalArrangement = Arrangement.spacedBy(22.dp)
     ) {
-        // ---- LEFT SETTINGS NAV PANEL (matching ref_11_pengaturan_real.png!) ----
+        // ---- LEFT SETTINGS NAV PANEL ----
         Column(
             modifier = Modifier
                 .width(236.dp)
@@ -86,15 +102,14 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                 .padding(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 12.dp)) {
-                Box(Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)).clickable { app.navigateBack() }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(30.dp).clip(CircleShape).background(pal.chipBg).clickable { app.navigateBack() }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.ChevronLeft, "Kembali", tint = pal.textPrimary, modifier = Modifier.size(18.dp))
                 }
                 Text("Pengaturan", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
             }
 
-            // Search inside Settings
             Row(
-                modifier = Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(17.dp)).background(Color.White.copy(alpha = 0.08f)).padding(horizontal = 10.dp),
+                modifier = Modifier.fillMaxWidth().height(34.dp).clip(RoundedCornerShape(17.dp)).background(pal.chipBg).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(Icons.Rounded.Search, null, tint = pal.textMuted, modifier = Modifier.size(14.dp))
@@ -102,20 +117,23 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                 Box(Modifier.weight(1f)) {
                     if (search.isEmpty()) Text("Cari di pengaturan", color = pal.textMuted, fontSize = 12.sp)
                     BasicTextField(
-                        value = search, onValueChange = { search = it }, singleLine = true,
+                        value = search,
+                        onValueChange = { search = it },
+                        singleLine = true,
                         textStyle = TextStyle(color = pal.textPrimary, fontSize = 12.sp),
-                        cursorBrush = SolidColor(pal.accent), modifier = Modifier.fillMaxWidth()
+                        cursorBrush = SolidColor(pal.accent),
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus(app)
                     )
                 }
             }
             Spacer(Modifier.height(10.dp))
 
-            var prevGroup = 0
-            navEntries.filter { search.isBlank() || it.label.contains(search, ignoreCase = true) }.forEach { item ->
-                if (item.group != prevGroup) {
+            var prevGroup: Int? = null
+            filteredNav.forEach { item ->
+                if (prevGroup != null && item.group != prevGroup) {
                     HorizontalDivider(color = pal.divider, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp))
-                    prevGroup = item.group
                 }
+                prevGroup = item.group
                 val sel = section == item.id
                 Row(
                     modifier = Modifier
@@ -159,7 +177,8 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         SettingsToggleRow("Sampul bergerak", "Klip animasi halus di halaman lagu dan Layar Santai", s.movingCover) { v -> app.updateSettings { it.copy(movingCover = v) } }
                     }
                     SettingsGroupCard {
-                        SettingsSegmentedRow("Ukuran tampilan", listOf("0.9" to "Kecil", "1.0" to "Normal", "1.08" to "Besar", "1.15" to "Lebih besar"), s.displayScale.toString()) { v ->
+                        val scaleKey = listOf("0.9", "1.0", "1.08", "1.15").minByOrNull { kotlin.math.abs(it.toFloat() - s.displayScale) } ?: "1.0"
+                        SettingsSegmentedRow("Ukuran tampilan", listOf("0.9" to "Kecil", "1.0" to "Normal", "1.08" to "Besar", "1.15" to "Lebih besar"), scaleKey) { v ->
                             app.updateSettings { it.copy(displayScale = v.toFloatOrNull() ?: 1.0f) }
                         }
                         HorizontalDivider(color = pal.divider)
@@ -171,6 +190,8 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         }
                         HorizontalDivider(color = pal.divider)
                         SettingsNavRow("Mode Panggung", "Video, sampul 3D, dan lirik di layar penuh. Tekan P.", "Buka") { app.stageModeOpen = true }
+                        HorizontalDivider(color = pal.divider)
+                        SettingsNavRow("Pintasan Keyboard", "Lihat semua pintasan kontrol cepat (?)", "Lihat") { app.shortcutModalOpen = true }
                         HorizontalDivider(color = pal.divider)
                         SettingsSegmentedRow("Layar Santai", listOf("0" to "Mati", "5" to "5 menit", "10" to "10 menit", "20" to "20 menit"), s.idleScreensaverMin.toString()) { v ->
                             app.updateSettings { it.copy(idleScreensaverMin = v.toIntOrNull() ?: 0) }
@@ -198,8 +219,31 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         HorizontalDivider(color = pal.divider)
                         SettingsToggleRow("Terjemahan lirik otomatis", "Terjemahkan lirik asing ke ${s.translationTargetLang.uppercase()}", s.translationEnabled) { v -> app.updateSettings { it.copy(translationEnabled = v) } }
                         HorizontalDivider(color = pal.divider)
+                        SettingsSegmentedRow("Bahasa tujuan", listOf("id" to "Indonesia", "en" to "Inggris", "ja" to "Jepang", "ko" to "Korea", "zh" to "Mandarin"), s.translationTargetLang) { v ->
+                            app.updateSettings { it.copy(translationTargetLang = v) }
+                        }
+                        HorizontalDivider(color = pal.divider)
                         SettingsSegmentedRow("Penyedia terjemahan", listOf("free" to "Gratis", "gemini" to "Gemini", "openai" to "OpenAI", "anthropic" to "Claude", "xai" to "Grok"), s.translationProvider) { v ->
                             app.updateSettings { it.copy(translationProvider = v) }
+                        }
+                        if (s.translationProvider != "free") {
+                            HorizontalDivider(color = pal.divider)
+                            OutlinedTextField(
+                                value = s.translationApiKey,
+                                onValueChange = { k -> app.updateSettings { it.copy(translationApiKey = k) } },
+                                label = { Text("API Key (${s.translationProvider})") },
+                                singleLine = true,
+                                colors = auvaTextFieldColors(pal),
+                                modifier = Modifier.fillMaxWidth().trackTextInputFocus(app)
+                            )
+                            OutlinedTextField(
+                                value = s.translationModel,
+                                onValueChange = { m -> app.updateSettings { it.copy(translationModel = m) } },
+                                label = { Text("Model (opsional)") },
+                                singleLine = true,
+                                colors = auvaTextFieldColors(pal),
+                                modifier = Modifier.fillMaxWidth().trackTextInputFocus(app)
+                            )
                         }
                     }
                 }
@@ -236,8 +280,13 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                     val mc = s.miniPlayerConfig
                     SettingsGroupCard {
                         Text("Contoh Pemutar mini", color = pal.textSecondary, fontSize = 12.sp)
-                        Box(Modifier.fillMaxWidth().height(104.dp), contentAlignment = Alignment.Center) {
-                            MiniPlayerVisualContent(app = app, onRestoreMain = {}, modifier = Modifier.width(320.dp).height(92.dp))
+                        Box(Modifier.fillMaxWidth().height(114.dp), contentAlignment = Alignment.Center) {
+                            val previewMod = when (mc.shape) {
+                                "pill" -> Modifier.width(300.dp).height(64.dp)
+                                "cover" -> Modifier.size(110.dp)
+                                else -> Modifier.width(320.dp).height(94.dp)
+                            }
+                            MiniPlayerVisualContent(app = app, onRestoreMain = {}, modifier = previewMod)
                         }
                         HorizontalDivider(color = pal.divider)
                         SettingsToggleRow("Tampilkan Pemutar mini", "Kartu kontrol musik melayang terpisah", mc.enabled) { v -> app.updateSettings { it.copy(miniPlayerConfig = it.miniPlayerConfig.copy(enabled = v)) } }
@@ -247,6 +296,8 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         }
                         HorizontalDivider(color = pal.divider)
                         SettingsToggleRow("Selalu di atas", "Tetap tampil di atas jendela lain", mc.alwaysOnTop) { v -> app.updateSettings { it.copy(miniPlayerConfig = it.miniPlayerConfig.copy(alwaysOnTop = v)) } }
+                        HorizontalDivider(color = pal.divider)
+                        SettingsToggleRow("Kunci posisi jendela", "Cegah pemutar mini tergeser tanpa sengaja", mc.lockPosition) { v -> app.updateSettings { it.copy(miniPlayerConfig = it.miniPlayerConfig.copy(lockPosition = v)) } }
                         HorizontalDivider(color = pal.divider)
                         SettingsToggleRow("Sembunyikan dari rekaman layar", "Tidak tertangkap OBS/Zoom/Screenshot", mc.hideFromCapture) { v -> app.updateSettings { it.copy(miniPlayerConfig = it.miniPlayerConfig.copy(hideFromCapture = v)) } }
                     }
@@ -329,22 +380,35 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         SettingsNavRow("Simpan cadangan (.auvadesk)", "Ekspor lagu disukai, playlist, dan pengaturan", "Simpan") {
                             val chooser = JFileChooser().apply { selectedFile = File("AuvaDesk-Backup.auvadesk") }
                             if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                app.showToast(app.io.exportBackup(chooser.selectedFile))
+                                val target = chooser.selectedFile
+                                scope.launch {
+                                    val msg = withContext(Dispatchers.IO) { runCatching { app.io.exportBackup(target) }.getOrElse { "Gagal ekspor cadangan" } }
+                                    app.showToast(msg)
+                                }
                             }
                         }
                         HorizontalDivider(color = pal.divider)
                         SettingsNavRow("Pulihkan cadangan (.auvadesk)", "Impor data dari file cadangan sebelumnya", "Pilih file") {
                             val chooser = JFileChooser().apply { fileFilter = FileNameExtensionFilter("Cadangan AuvaDesk", "auvadesk", "json") }
                             if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
-                                app.showToast(app.io.restoreBackup(chooser.selectedFile))
-                                app.refreshLibraryFromDb()
+                                val src = chooser.selectedFile
+                                scope.launch {
+                                    val msg = withContext(Dispatchers.IO) { runCatching { app.io.restoreBackup(src) }.getOrElse { "Gagal memulihkan cadangan" } }
+                                    app.reloadSettingsFromDb()
+                                    app.refreshLibraryFromDb()
+                                    app.showToast(msg)
+                                }
                             }
                         }
                         if (app.io.canUndoRestore()) {
                             HorizontalDivider(color = pal.divider)
                             SettingsNavRow("Kembalikan data sebelum pemulihan terakhir", "Batalkan proses restore terakhir (Undo)", "Undo") {
-                                app.showToast(app.io.undoLastRestore())
-                                app.refreshLibraryFromDb()
+                                scope.launch {
+                                    val msg = withContext(Dispatchers.IO) { runCatching { app.io.undoLastRestore() }.getOrElse { "Gagal membatalkan restore" } }
+                                    app.reloadSettingsFromDb()
+                                    app.refreshLibraryFromDb()
+                                    app.showToast(msg)
+                                }
                             }
                         }
                     }
@@ -355,7 +419,7 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         Text("AuvaDesk v3.0.0 untuk Windows", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Karya Arrasyd Nanda Fairuz (ZyuuDev) • Kotlin + Compose Multiplatform Desktop + Skia GPU", color = pal.textSecondary, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
                                 onClick = {
                                     scope.launch {
@@ -372,6 +436,12 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = pal.activePillBg, contentColor = pal.activePillInk)
                             ) { Text("Periksa Pembaruan", fontWeight = FontWeight.Bold) }
+                            val dlUrl = app.updateState.downloadUrl
+                            if (app.updateState.status == "available" && !dlUrl.isNullOrBlank()) {
+                                OutlinedButton(onClick = {
+                                    runCatching { Desktop.getDesktop().browse(URI(dlUrl)) }
+                                }) { Text("Unduh v${app.updateState.latestVersion}") }
+                            }
                         }
                         HorizontalDivider(color = pal.divider, modifier = Modifier.padding(vertical = 8.dp))
                         Text("Diagnostik PC", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -379,7 +449,7 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                         HorizontalDivider(color = pal.divider, modifier = Modifier.padding(vertical = 8.dp))
                         Text("Lisensi Open Source", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text(
-                            "• Kotlin & Compose Multiplatform Desktop (Apache-2.0)\n• Skiko / Skia Graphics Engine (BSD-3-Clause)\n• Concentus Pure-JVM Opus Codec (BSD-3-Clause)\n• OkHttp & Okio (Apache-2.0)\n• JNA (Apache-2.0 / LGPL-2.1)\n• SQLite-JDBC (Apache-2.0)",
+                            "• Kotlin & Compose Multiplatform Desktop (Apache-2.0)\n• Skiko / Skia Graphics Engine (BSD-3-Clause)\n• Concentus Pure-JVM Opus Codec (BSD-3-Clause)\n• JAAD Pure-JVM AAC Decoder (Public Domain)\n• OkHttp & Okio (Apache-2.0)\n• JNA (Apache-2.0 / LGPL-2.1)\n• SQLite-JDBC (Apache-2.0)",
                             color = pal.textSecondary, fontSize = 12.sp, lineHeight = 19.sp
                         )
                     }
@@ -407,18 +477,20 @@ private fun SettingsToggleRow(title: String, subtitle: String, checked: Boolean,
             Text(title, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(subtitle, color = pal.textSecondary, fontSize = 12.sp)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, colors = auvaSwitchColors(pal))
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsSegmentedRow(title: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     val pal = LocalAuvaPalette.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(title, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.08f)).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        Text(title, color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(end = 12.dp))
+        FlowRow(
+            modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(pal.chipBg).padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             options.forEach { (id, lbl) ->
                 val sel = selected == id
@@ -426,7 +498,7 @@ private fun SettingsSegmentedRow(title: String, options: List<Pair<String, Strin
                     Modifier.clip(RoundedCornerShape(13.dp))
                         .background(if (sel) pal.activePillBg else Color.Transparent)
                         .clickable { onSelect(id) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
                 ) { Text(lbl, color = if (sel) pal.activePillInk else pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
             }
         }

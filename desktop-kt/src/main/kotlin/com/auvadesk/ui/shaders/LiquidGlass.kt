@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.drawscope.draw
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -25,51 +26,154 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Real GPU-accelerated Skia SKSL Liquid Glass engine (org.jetbrains.skia.RuntimeEffect).
- * Implements:
- *  - Live offscreen backdrop capture (sharp + downsampled Gaussian blurred soft scene)
- *  - Optical quarter-circle rim lens refraction (`bow`) + 9-tap chromatic dispersion (`split`)
- *  - Adaptive dark/light glass tone curve (`amber` anti-olive shift, `knee`, `limit`)
- *  - 3 simultaneous expanding click water ripples (`ring0`, `ring1`, `ring2`)
- *  - Subtle border wave (`tide`) + mouse cursor specular pool (`spot`, `glow`)
+ * Runtime Liquid Glass visual tuning config propagated from AppSettings.
+ */
+@Immutable
+data class LiquidGlassConfig(
+    val enabled: Boolean = true,
+    val refraction: Boolean = true,
+    val waterMode: String = "strong", // "off" | "soft" | "strong"
+    val waterRipple: Boolean = true
+)
+
+val LocalLiquidGlassConfig = compositionLocalOf { LiquidGlassConfig() }
+
+/**
+ * GPU-native Skia SKSL Liquid Glass backdrop state with:
+ *  - Hardware GPU offscreen render targets via owning Skia Surface (Surface.makeSurface -> GrDirectContext VRAM)
+ *  - Pre-blended soft target ((1 - mist) * sharp + mist * blurred) enabling 1-tap interior sampling
+ *  - Dirty tracking so idle frames, topbar flames, progress ticks, and hover/ripples trigger 0 backdrop recaptures
+ *  - Strict deterministic .close() on every Shader, Image, Surface, ImageFilter, Picture, PictureRecorder & Builder
  */
 class LiquidGlassBackdropState {
+    companion object {
+        private val canvasOwnerMethod = runCatching {
+            org.jetbrains.skia.Canvas::class.java.getMethod("get_owner\$skiko")
+        }.getOrNull()
+
+        internal fun extractOwnerSurface(canvas: org.jetbrains.skia.Canvas): Surface? {
+            return runCatching { canvasOwnerMethod?.invoke(canvas) as? Surface }.getOrNull()
+        }
+
+        const val DEFAULT_MIST = 0.78f
+    }
+
     var sharpShader: Shader? = null
+        private set
     var softShader: Shader? = null
+        private set
     var sceneWidth: Int = 1
+        private set
     var sceneHeight: Int = 1
+        private set
+    var isGpuBacked: Boolean = false
+        private set
+
     private var sharpSurface: Surface? = null
     private var softSurface: Surface? = null
     private var lastCaptureMs: Long = 0L
+    private var lastCapturedKey: Any? = null
+    private var lastCapturedW: Int = 0
+    private var lastCapturedH: Int = 0
+    private var lastCapturedBlur: Float = -1f
+    private var lastCapturedTier: String = ""
+    private var dirtyUntilMs: Long = 0L
+    private var forceDirty: Boolean = true
 
-    fun captureFromPicture(picture: Picture, width: Int, height: Int, blurPx: Float, qualityTier: String) {
+    /** Bumped after capture so glass overlays know a new backdrop texture is ready. */
+    var captureRevision by mutableIntStateOf(0)
+        private set
+
+    fun markDirty() {
+        forceDirty = true
+    }
+
+    /** Marks the backdrop actively changing (e.g. during scroll/click spring animation). */
+    fun markInteractionWindow(durationMs: Long = 450L) {
+        val until = System.currentTimeMillis() + durationMs
+        if (until > dirtyUntilMs) dirtyUntilMs = until
+    }
+
+    fun shouldCapture(
+        width: Int,
+        height: Int,
+        blurPx: Float,
+        qualityTier: String,
+        backdropKey: Any?
+    ): Boolean {
+        if (width < 4 || height < 4) return false
+        if (sharpShader == null || softShader == null) return true
+        if (forceDirty || width != lastCapturedW || height != lastCapturedH ||
+            blurPx != lastCapturedBlur || qualityTier != lastCapturedTier || backdropKey != lastCapturedKey
+        ) {
+            return true
+        }
+        val now = System.currentTimeMillis()
+        if (now <= dirtyUntilMs) {
+            val minInterval = when (qualityTier) {
+                "saver" -> 90L
+                "balanced" -> 32L
+                else -> 16L
+            }
+            return (now - lastCaptureMs) >= minInterval
+        }
+        return false
+    }
+
+    fun captureFromPicture(
+        screenCanvas: org.jetbrains.skia.Canvas,
+        picture: Picture,
+        width: Int,
+        height: Int,
+        blurPx: Float,
+        qualityTier: String,
+        backdropKey: Any?
+    ) {
         if (width < 4 || height < 4) return
         val now = System.currentTimeMillis()
-        val minInterval = when (qualityTier) {
-            "saver" -> 120L
-            "balanced" -> 40L
-            else -> 16L
-        }
-        if (sharpShader != null && width == sceneWidth && height == sceneHeight && (now - lastCaptureMs) < minInterval) {
-            return
-        }
         lastCaptureMs = now
+        lastCapturedW = width
+        lastCapturedH = height
+        lastCapturedBlur = blurPx
+        lastCapturedTier = qualityTier
+        lastCapturedKey = backdropKey
+        forceDirty = false
         sceneWidth = width
         sceneHeight = height
 
         val scale = when (qualityTier) {
             "saver" -> 0.25f
-            "balanced" -> 0.40f
-            else -> 0.50f
+            "balanced" -> 0.38f
+            else -> 0.48f
         }
         val sw = max(4, (width * scale).toInt())
         val sh = max(4, (height * scale).toInt())
 
-        if (sharpSurface == null || sharpSurface!!.width != sw || sharpSurface!!.height != sh) {
+        if (sharpSurface == null || softSurface == null ||
+            sharpSurface!!.width != sw || sharpSurface!!.height != sh
+        ) {
+            val ownerSurf = extractOwnerSurface(screenCanvas)
             sharpSurface?.close()
             softSurface?.close()
-            sharpSurface = Surface.makeRasterN32Premul(sw, sh)
-            softSurface = Surface.makeRasterN32Premul(sw, sh)
+            sharpSurface = null
+            softSurface = null
+
+            val gpuSharp = ownerSurf?.let { s -> runCatching { s.makeSurface(sw, sh) }.getOrNull() }
+            val gpuSoft = if (gpuSharp != null) {
+                ownerSurf.let { s -> runCatching { s.makeSurface(sw, sh) }.getOrNull() }
+            } else null
+
+            if (gpuSharp != null && gpuSoft != null) {
+                sharpSurface = gpuSharp
+                softSurface = gpuSoft
+                isGpuBacked = true
+            } else {
+                gpuSharp?.close()
+                gpuSoft?.close()
+                sharpSurface = Surface.makeRasterN32Premul(sw, sh)
+                softSurface = Surface.makeRasterN32Premul(sw, sh)
+                isGpuBacked = false
+            }
         }
 
         val sSurf = sharpSurface!!
@@ -78,78 +182,129 @@ class LiquidGlassBackdropState {
         sSurf.canvas.scale(scale, scale)
         sSurf.canvas.drawPicture(picture)
         sSurf.canvas.restore()
-        val sharpImg = sSurf.makeImageSnapshot()
 
         val bSurf = softSurface!!
         bSurf.canvas.clear(0xFF040D10.toInt())
-        val sigma = (blurPx * scale * 0.65f).coerceIn(2f, 22f)
-        Paint().use { p ->
-            p.imageFilter = ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP)
-            bSurf.canvas.drawImage(sharpImg, 0f, 0f, p)
-        }
-        val softImg = bSurf.makeImageSnapshot()
-
+        val sigma = (blurPx * scale * 0.65f).coerceIn(2f, 20f)
         val invScale = Matrix33.makeScale(1f / scale, 1f / scale)
-        sharpShader = sharpImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, invScale)
-        softShader = softImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, invScale)
-        sharpImg.close()
-        softImg.close()
+
+        sSurf.makeImageSnapshot().use { sharpImg ->
+            // Pre-blend (1 - mist) * sharp + mist * blurred on GPU so interior glass sampling is 1-tap exact!
+            bSurf.canvas.drawImage(sharpImg, 0f, 0f)
+            ImageFilter.makeBlur(sigma, sigma, FilterTileMode.CLAMP).use { blurFilter ->
+                Paint().use { p ->
+                    p.alpha = (DEFAULT_MIST * 255f).toInt().coerceIn(0, 255)
+                    p.imageFilter = blurFilter
+                    bSurf.canvas.drawImage(sharpImg, 0f, 0f, p)
+                }
+            }
+            val nextSharp = sharpImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, invScale)
+            val nextSoft = bSurf.makeImageSnapshot().use { softImg ->
+                softImg.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR, invScale)
+            }
+            sharpShader?.close()
+            softShader?.close()
+            sharpShader = nextSharp
+            softShader = nextSoft
+            captureRevision++
+        }
+    }
+
+    fun close() {
+        sharpShader?.close()
+        softShader?.close()
+        sharpSurface?.close()
+        softSurface?.close()
+        sharpShader = null
+        softShader = null
+        sharpSurface = null
+        softSurface = null
     }
 }
 
 val LocalLiquidGlassBackdrop = compositionLocalOf<LiquidGlassBackdropState?> { null }
+val LocalInsideBackdropLayer = compositionLocalOf { false }
 
 /**
  * Wraps the main background + page layer so every floating Liquid Glass overlay
- * (rail, search pill, player capsule, right drawer, widgets) optically refracts the live scene beneath it!
+ * (rail, search pill, player capsule, right drawer, widgets) optically refracts the live scene beneath it
+ * using GPU-native offscreen render targets and dirty tracking.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun LiquidGlassBackdropHost(
     enabled: Boolean,
     blurPx: Float,
     qualityTier: String,
+    backdropKey: Any? = null,
+    config: LiquidGlassConfig = LiquidGlassConfig(enabled = enabled),
     modifier: Modifier = Modifier,
     backdropContent: @Composable BoxScope.() -> Unit,
     overlayContent: @Composable BoxScope.() -> Unit
 ) {
     val state = remember { LiquidGlassBackdropState() }
-    CompositionLocalProvider(LocalLiquidGlassBackdrop provides if (enabled) state else null) {
-        Box(modifier = modifier) {
+    DisposableEffect(state) {
+        onDispose { state.close() }
+    }
+    LaunchedEffect(enabled, blurPx, qualityTier, backdropKey) {
+        if (enabled) state.markDirty()
+    }
+
+    CompositionLocalProvider(
+        LocalLiquidGlassBackdrop provides if (enabled) state else null,
+        LocalLiquidGlassConfig provides config
+    ) {
+        Box(
+            modifier = modifier
+                .onPointerEvent(PointerEventType.Scroll) { state.markInteractionWindow(550L) }
+                .onPointerEvent(PointerEventType.Press) { state.markInteractionWindow(650L) }
+                .onPointerEvent(PointerEventType.Release) { state.markInteractionWindow(450L) }
+        ) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .graphicsLayer()
                     .drawWithContent {
-                        if (enabled && size.width > 8f && size.height > 8f) {
-                            val recorder = PictureRecorder()
-                            val bounds = Rect.makeWH(size.width, size.height)
-                            val recCanvas = recorder.beginRecording(bounds)
-                            val composeRecCanvas = recCanvas.asComposeCanvas()
-                            draw(this, layoutDirection, composeRecCanvas, size) {
-                                this@drawWithContent.drawContent()
+                        val w = size.width.toInt()
+                        val h = size.height.toInt()
+                        if (enabled && w > 8 && h > 8 && state.shouldCapture(w, h, blurPx, qualityTier, backdropKey)) {
+                            PictureRecorder().use { recorder ->
+                                val bounds = Rect.makeWH(size.width, size.height)
+                                val recCanvas = recorder.beginRecording(bounds)
+                                val composeRecCanvas = recCanvas.asComposeCanvas()
+                                draw(this, layoutDirection, composeRecCanvas, size) {
+                                    this@drawWithContent.drawContent()
+                                }
+                                recorder.finishRecordingAsPicture().use { picture ->
+                                    drawIntoCanvas { screenCanvas ->
+                                        val nc = screenCanvas.nativeCanvas
+                                        nc.drawPicture(picture)
+                                        state.captureFromPicture(nc, picture, w, h, blurPx, qualityTier, backdropKey)
+                                    }
+                                }
                             }
-                            val picture = recorder.finishRecordingAsPicture()
-                            drawIntoCanvas { screenCanvas ->
-                                screenCanvas.nativeCanvas.drawPicture(picture)
-                            }
-                            state.captureFromPicture(picture, size.width.toInt(), size.height.toInt(), blurPx, qualityTier)
-                            picture.close()
                         } else {
                             drawContent()
                         }
                     }
             ) {
-                backdropContent()
+                CompositionLocalProvider(LocalInsideBackdropLayer provides true) {
+                    backdropContent()
+                }
             }
-            overlayContent()
+            CompositionLocalProvider(LocalInsideBackdropLayer provides false) {
+                overlayContent()
+            }
         }
     }
 }
 
 /**
- * Shared Skia SKSL Liquid Glass Shader (compiles once on GPU).
- * Works in TWO modes:
- *  1) Live scene refraction mode (when sharp/soft backdrop shaders are available)
- *  2) Self-contained procedural optical glass lens mode (when backdrop shader isn't bound yet, e.g. floating windows)
+ * Shared Skia SKSL Liquid Glass Shader (compiled once on GPU).
+ * Modes:
+ *  1) Live scene refraction mode (`SKSL_REFRACT`): 1-tap GPU lookup in center interior,
+ *     9-tap chromatic dispersion strictly on rim (bow > 0.01) or water ripples, mathematically identical to full mix.
+ *  2) Procedural optical glass lens mode (`SKSL_PANEL`): used for floating windows, Stage Mode, and screen cards.
  */
 object LiquidGlassShader {
     private const val SKSL_REFRACT = """
@@ -228,21 +383,32 @@ object LiquidGlassShader {
             float bow = 1.0 - sqrt(max(1.0 - t * t, 0.0));
             float2 wet = water(localXy);
             float2 o = -n * bow * bend + wet;
-            float w0 = mist * (1.0 - 0.18 * smoothstep(0.70, 1.0, t));
+            float kEdge = 1.0 - 0.18 * smoothstep(0.70, 1.0, t);
             float part = split * mix(1.0, 0.75 * smoothstep(0.55, 1.0, t), mist);
             float3 c;
-            if (bow > 0.004 || abs(wet.x) + abs(wet.y) > 0.05) {
+            if (bow > 0.01 || abs(wet.x) + abs(wet.y) > 0.05) {
                 float3 sum = float3(0.0); float3 all = float3(0.0);
-                for (int i = 0; i < 9; i++) {
-                    float w = float(i) / 8.0;
-                    float3 q = max(float3(0.0), 1.0 - abs(float3(w) - float3(0.10, 0.50, 0.90)) / float3(0.40));
-                    float2 at = xy + o * (1.0 - part + 2.0 * part * w);
-                    sum += mix(sharp.eval(at).rgb, soft.eval(at).rgb, w0) * q;
-                    all += q;
+                if (kEdge >= 0.999) {
+                    for (int i = 0; i < 9; i++) {
+                        float w = float(i) / 8.0;
+                        float3 q = max(float3(0.0), 1.0 - abs(float3(w) - float3(0.10, 0.50, 0.90)) / float3(0.40));
+                        float2 at = xy + o * (1.0 - part + 2.0 * part * w);
+                        sum += soft.eval(at).rgb * q;
+                        all += q;
+                    }
+                } else {
+                    for (int i = 0; i < 9; i++) {
+                        float w = float(i) / 8.0;
+                        float3 q = max(float3(0.0), 1.0 - abs(float3(w) - float3(0.10, 0.50, 0.90)) / float3(0.40));
+                        float2 at = xy + o * (1.0 - part + 2.0 * part * w);
+                        sum += mix(sharp.eval(at).rgb, soft.eval(at).rgb, kEdge) * q;
+                        all += q;
+                    }
                 }
                 c = sum / max(all, float3(0.001));
             } else {
-                c = mix(sharp.eval(xy).rgb, soft.eval(xy).rgb, w0);
+                // Interior flat glass: single 1-tap lookup on pre-blended soft GPU texture
+                c = soft.eval(xy).rgb;
             }
             float y = luma(c);
             c = max(mix(float3(y), c, sat), float3(0.0));
@@ -334,7 +500,6 @@ object LiquidGlassShader {
             float3 baseLight = mix(float3(0.95) + tone * 0.05, float3(0.84) + tone * 0.08, up);
             float3 c = mix(baseLight, baseDark, dark);
 
-            // Quarter-circle rim thickness & chromatic prism dispersion on lens edge
             float bow = 1.0 - sqrt(max(1.0 - t * t, 0.0));
             float3 prism = float3(
                 smoothstep(0.45, 1.0, bow) * 0.14,
@@ -354,7 +519,6 @@ object LiquidGlassShader {
             float near = glow * exp(-dot(q, q));
             c += (float3(1.0) - c) * near * (dark > 0.5 ? 0.14 : 0.32);
 
-            // Water ripple caustic highlight
             float rippleMag = clamp(length(wet) / (10.0 * px), 0.0, 1.0);
             c += mix(tone, float3(1.0), 0.65) * rippleMag * 0.28;
 
@@ -375,13 +539,55 @@ object LiquidGlassShader {
     }
 }
 
-private data class RippleWave(val x: Float, val y: Float, val startMs: Long)
+private class RippleSlot(var x: Float = 0f, var y: Float = 0f, var startSec: Float = -10f)
+
+private class LiquidGlassInteractionState {
+    var rootPos by mutableStateOf(Offset.Zero)
+    var pointerPos by mutableStateOf(Offset(-999f, -999f))
+    var hovered by mutableStateOf(false)
+    var activeRippleCount by mutableIntStateOf(0)
+    var rippleFrameTick by mutableFloatStateOf(0f)
+    val slots = Array(3) { RippleSlot() }
+    private var nextSlot = 0
+
+    // Reused native Paint + GPU static snapshot for 0-allocation idle frames (bit-exact visual parity!)
+    val drawPaint = Paint().apply { isAntiAlias = true }
+    var cachedStaticImg: Image? = null
+    var cachedStaticKey: String = ""
+
+    fun pushRipple(x: Float, y: Float, nowSec: Float) {
+        val s = slots[nextSlot]
+        s.x = x; s.y = y; s.startSec = nowSec
+        nextSlot = (nextSlot + 1) % 3
+        activeRippleCount = slots.count { nowSec - it.startSec < 0.78f }
+        rippleFrameTick = nowSec
+    }
+
+    fun pruneAndCheck(nowSec: Float): Boolean {
+        var alive = 0
+        for (i in 0..2) {
+            if (slots[i].startSec >= 0f && (nowSec - slots[i].startSec) < 0.78f) alive++
+            else slots[i].startSec = -10f
+        }
+        activeRippleCount = alive
+        rippleFrameTick = nowSec
+        return alive > 0
+    }
+
+    fun close() {
+        cachedStaticImg?.close()
+        cachedStaticImg = null
+        cachedStaticKey = ""
+        drawPaint.close()
+    }
+}
 
 /**
- * Composable Modifier rendering real Skia SKSL Liquid Glass with:
+ * Composable Modifier rendering real GPU Skia SKSL Liquid Glass with:
  *  - optical lens edge + specular upper-left light + chromatic edge dispersion
  *  - live mouse pointer glow (`spot`)
- *  - expanding water ripples (`ring0..ring2`) on press!
+ *  - VSync-driven expanding water ripples (`ring0..ring2`) on press (0 recompositions during ripple!)
+ *  - zero native Skia memory leaks (every RuntimeShaderBuilder, Shader, Paint deterministically closed)
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.liquidGlass(
@@ -391,38 +597,53 @@ fun Modifier.liquidGlass(
     alpha: Float = 0.62f,
     shine: Float = 0.78f,
     rimDp: Dp = 18.dp,
-    enableRipple: Boolean = true
+    enableRipple: Boolean = true,
+    forcePanelMode: Boolean = false
 ): Modifier = composed {
     val backdrop = LocalLiquidGlassBackdrop.current
-    var rootPos by remember { mutableStateOf(Offset.Zero) }
-    var pointerPos by remember { mutableStateOf(Offset(-999f, -999f)) }
-    var hovered by remember { mutableStateOf(false) }
-    val ripples = remember { mutableStateListOf<RippleWave>() }
-    var frameTick by remember { mutableStateOf(0L) }
+    val insideBackdrop = LocalInsideBackdropLayer.current
+    val config = LocalLiquidGlassConfig.current
+    val interaction = remember { LiquidGlassInteractionState() }
+    DisposableEffect(interaction) { onDispose { interaction.close() } }
+    val allowRipple = enableRipple && config.waterRipple && config.waterMode != "off"
+    val rippleStrength = when (config.waterMode) {
+        "soft" -> 0.58f
+        "off" -> 0f
+        else -> 1.0f
+    }
 
-    LaunchedEffect(ripples.size) {
-        while (ripples.isNotEmpty()) {
-            val now = System.currentTimeMillis()
-            ripples.removeAll { now - it.startMs > 780L }
-            frameTick = now
-            kotlinx.coroutines.delay(16L)
+    // Drive ripples strictly with VSync withFrameNanos ONLY while a ripple is alive (0 cost when idle!)
+    LaunchedEffect(interaction.activeRippleCount > 0) {
+        if (interaction.activeRippleCount <= 0) return@LaunchedEffect
+        while (true) {
+            var stillAlive = false
+            withFrameNanos { nanos ->
+                val nowSec = (nanos / 1_000_000_000.0).toFloat()
+                stillAlive = interaction.pruneAndCheck(nowSec)
+            }
+            if (!stillAlive) break
         }
     }
 
     this
-        .onGloballyPositioned { coords -> rootPos = coords.positionInRoot() }
-        .onPointerEvent(PointerEventType.Move) { ev ->
-            pointerPos = ev.changes.firstOrNull()?.position ?: pointerPos
-            hovered = true
+        .onGloballyPositioned { coords ->
+            val pos = coords.positionInRoot()
+            if (interaction.rootPos != pos) interaction.rootPos = pos
         }
-        .onPointerEvent(PointerEventType.Enter) { hovered = true }
-        .onPointerEvent(PointerEventType.Exit) { hovered = false }
+        .onPointerEvent(PointerEventType.Move) { ev ->
+            val p = ev.changes.firstOrNull()?.position
+            if (p != null) {
+                interaction.pointerPos = p
+                interaction.hovered = true
+            }
+        }
+        .onPointerEvent(PointerEventType.Enter) { interaction.hovered = true }
+        .onPointerEvent(PointerEventType.Exit) { interaction.hovered = false }
         .onPointerEvent(PointerEventType.Press) { ev ->
-            if (enableRipple) {
+            if (allowRipple) {
                 val p = ev.changes.firstOrNull()?.position ?: Offset.Zero
-                ripples.add(RippleWave(p.x, p.y, System.currentTimeMillis()))
-                if (ripples.size > 3) ripples.removeFirst()
-                frameTick = System.currentTimeMillis()
+                val nowSec = (System.nanoTime() / 1_000_000_000.0).toFloat()
+                interaction.pushRipple(p.x, p.y, nowSec)
             }
         }
         .drawBehind {
@@ -431,75 +652,184 @@ fun Modifier.liquidGlass(
             if (w < 2f || h < 2f) return@drawBehind
             val rad = min(cornerRadius.toPx(), min(w, h) * 0.5f)
             val px = density
-            val now = if (frameTick > 0L) frameTick else System.currentTimeMillis()
+            val nowSec = if (interaction.activeRippleCount > 0) interaction.rippleFrameTick else (System.nanoTime() / 1_000_000_000.0).toFloat()
+            val rootPos = interaction.rootPos
+            val pointerPos = interaction.pointerPos
+            val hovered = interaction.hovered
+            // Read captureRevision in draw phase so glass updates cleanly whenever backdrop refreshes
+            val rev = backdrop?.captureRevision ?: 0
+            if (rev < 0) return@drawBehind
 
-            fun packRing(idx: Int): FloatArray {
-                val rw = ripples.getOrNull(idx) ?: return floatArrayOf(0f, 0f, 0f, 0f)
-                val age = ((now - rw.startMs) / 780f).coerceIn(0f, 1f)
-                val radius = age * max(w, h) * 0.85f
-                val amp = (1f - age) * (1f - age) * 14f * px
-                return floatArrayOf(rw.x, rw.y, radius, amp)
+            val useLiveRefract = !forcePanelMode && !insideBackdrop && config.enabled && config.refraction &&
+                backdrop?.sharpShader != null && backdrop.softShader != null && LiquidGlassShader.refractEffect != null
+
+            val maxDim = max(w, h)
+            val s0 = interaction.slots[0]; val s1 = interaction.slots[1]; val s2 = interaction.slots[2]
+            fun ringR(s: RippleSlot): Float {
+                val age = (nowSec - s.startSec) / 0.78f
+                return if (s.startSec >= 0f && age in 0f..1f) age * maxDim * 0.85f else 0f
             }
-
-            val r0 = packRing(0); val r1 = packRing(1); val r2 = packRing(2)
-            val sharp = backdrop?.sharpShader
-            val soft = backdrop?.softShader
+            fun ringAmp(s: RippleSlot): Float {
+                val age = (nowSec - s.startSec) / 0.78f
+                return if (s.startSec >= 0f && age in 0f..1f) (1f - age) * (1f - age) * 14f * px * rippleStrength else 0f
+            }
 
             drawIntoCanvas { canvas ->
                 val skCanvas = canvas.nativeCanvas
-                val shader: Shader? = if (sharp != null && soft != null && LiquidGlassShader.refractEffect != null) {
-                    val b = RuntimeShaderBuilder(LiquidGlassShader.refractEffect!!)
-                    b.child("sharp", sharp)
-                    b.child("soft", soft)
-                    b.uniform("mist", 0.78f)
-                    b.uniform("org", rootPos.x, rootPos.y)
-                    b.uniform("dim", w, h)
-                    b.uniform("rad", rad)
-                    b.uniform("rim", rimDp.toPx())
-                    b.uniform("bend", 22f * px)
-                    b.uniform("split", 0.24f)
-                    b.uniform("tone", tone.red, tone.green, tone.blue)
-                    b.uniform("take", 0.45f)
-                    b.uniform("knee", if (isDark) 0.20f else 0.28f)
-                    b.uniform("limit", if (isDark) 0.42f else 0.62f)
-                    b.uniform("dark", if (isDark) 1f else 0f)
-                    b.uniform("sat", 1.25f)
-                    b.uniform("shine", shine)
-                    b.uniform("body", 0.08f)
-                    b.uniform("px", px)
-                    b.uniform("spot", pointerPos.x, pointerPos.y)
-                    b.uniform("glow", if (hovered) 0.9f else 0f)
-                    b.uniform("ring0", r0[0], r0[1], r0[2], r0[3])
-                    b.uniform("ring1", r1[0], r1[1], r1[2], r1[3])
-                    b.uniform("ring2", r2[0], r2[1], r2[2], r2[3])
-                    b.uniform("tide", 0f, 0f, 0f, 0f)
-                    b.makeShader()
-                } else if (LiquidGlassShader.panelEffect != null) {
-                    val b = RuntimeShaderBuilder(LiquidGlassShader.panelEffect!!)
-                    b.uniform("dim", w, h)
-                    b.uniform("rad", rad)
-                    b.uniform("rim", rimDp.toPx())
-                    b.uniform("tone", tone.red, tone.green, tone.blue)
-                    b.uniform("dark", if (isDark) 1f else 0f)
-                    b.uniform("alpha", alpha)
-                    b.uniform("shine", shine)
-                    b.uniform("px", px)
-                    b.uniform("spot", pointerPos.x, pointerPos.y)
-                    b.uniform("glow", if (hovered) 0.95f else 0f)
-                    b.uniform("ring0", r0[0], r0[1], r0[2], r0[3])
-                    b.uniform("ring1", r1[0], r1[1], r1[2], r1[3])
-                    b.uniform("ring2", r2[0], r2[1], r2[2], r2[3])
-                    b.uniform("time", (now % 60_000L) / 1000f)
-                    b.makeShader()
-                } else null
-
-                if (shader != null) {
-                    Paint().use { p ->
-                        p.isAntiAlias = true
-                        p.shader = shader
-                        skCanvas.drawRect(Rect.makeWH(w, h), p)
+                val isStatic = !hovered && interaction.activeRippleCount == 0
+                if (useLiveRefract) {
+                    val iw = w.toInt().coerceAtLeast(2)
+                    val ih = h.toInt().coerceAtLeast(2)
+                    if (isStatic) {
+                        val key = "R|$rev|$iw|$ih|${rootPos.x.toInt()}|${rootPos.y.toInt()}|${rad.toInt()}|${tone.value}|$isDark|$shine"
+                        if (interaction.cachedStaticKey == key && interaction.cachedStaticImg != null) {
+                            skCanvas.drawImage(interaction.cachedStaticImg!!, 0f, 0f)
+                            return@drawIntoCanvas
+                        }
+                        val owner = LiquidGlassBackdropState.extractOwnerSurface(skCanvas)
+                        val offSurf = owner?.let { s -> runCatching { s.makeSurface(iw, ih) }.getOrNull() }
+                            ?: Surface.makeRasterN32Premul(iw, ih)
+                        offSurf.use { surf ->
+                            surf.canvas.clear(0)
+                            val sharp = backdrop!!.sharpShader!!
+                            val soft = backdrop.softShader!!
+                            RuntimeShaderBuilder(LiquidGlassShader.refractEffect!!).use { b ->
+                                b.child("sharp", sharp)
+                                b.child("soft", soft)
+                                b.uniform("mist", LiquidGlassBackdropState.DEFAULT_MIST)
+                                b.uniform("org", rootPos.x, rootPos.y)
+                                b.uniform("dim", w, h)
+                                b.uniform("rad", rad)
+                                b.uniform("rim", rimDp.toPx())
+                                b.uniform("bend", 22f * px)
+                                b.uniform("split", 0.24f)
+                                b.uniform("tone", tone.red, tone.green, tone.blue)
+                                b.uniform("take", 0.45f)
+                                b.uniform("knee", if (isDark) 0.20f else 0.28f)
+                                b.uniform("limit", if (isDark) 0.42f else 0.62f)
+                                b.uniform("dark", if (isDark) 1f else 0f)
+                                b.uniform("sat", 1.25f)
+                                b.uniform("shine", shine)
+                                b.uniform("body", 0.08f)
+                                b.uniform("px", px)
+                                b.uniform("spot", -999f, -999f)
+                                b.uniform("glow", 0f)
+                                b.uniform("ring0", 0f, 0f, 0f, 0f)
+                                b.uniform("ring1", 0f, 0f, 0f, 0f)
+                                b.uniform("ring2", 0f, 0f, 0f, 0f)
+                                b.uniform("tide", 0f, 0f, 0f, 0f)
+                                b.makeShader().use { shader ->
+                                    interaction.drawPaint.shader = shader
+                                    surf.canvas.drawRect(Rect.makeWH(w, h), interaction.drawPaint)
+                                    interaction.drawPaint.shader = null
+                                }
+                            }
+                            val snap = surf.makeImageSnapshot()
+                            interaction.cachedStaticImg?.close()
+                            interaction.cachedStaticImg = snap
+                            interaction.cachedStaticKey = key
+                            skCanvas.drawImage(snap, 0f, 0f)
+                        }
+                        return@drawIntoCanvas
                     }
-                    shader.close()
+
+                    val sharp = backdrop!!.sharpShader!!
+                    val soft = backdrop.softShader!!
+                    RuntimeShaderBuilder(LiquidGlassShader.refractEffect!!).use { b ->
+                        b.child("sharp", sharp)
+                        b.child("soft", soft)
+                        b.uniform("mist", LiquidGlassBackdropState.DEFAULT_MIST)
+                        b.uniform("org", rootPos.x, rootPos.y)
+                        b.uniform("dim", w, h)
+                        b.uniform("rad", rad)
+                        b.uniform("rim", rimDp.toPx())
+                        b.uniform("bend", 22f * px)
+                        b.uniform("split", 0.24f)
+                        b.uniform("tone", tone.red, tone.green, tone.blue)
+                        b.uniform("take", 0.45f)
+                        b.uniform("knee", if (isDark) 0.20f else 0.28f)
+                        b.uniform("limit", if (isDark) 0.42f else 0.62f)
+                        b.uniform("dark", if (isDark) 1f else 0f)
+                        b.uniform("sat", 1.25f)
+                        b.uniform("shine", shine)
+                        b.uniform("body", 0.08f)
+                        b.uniform("px", px)
+                        b.uniform("spot", pointerPos.x, pointerPos.y)
+                        b.uniform("glow", if (hovered) 0.9f else 0f)
+                        b.uniform("ring0", s0.x, s0.y, ringR(s0), ringAmp(s0))
+                        b.uniform("ring1", s1.x, s1.y, ringR(s1), ringAmp(s1))
+                        b.uniform("ring2", s2.x, s2.y, ringR(s2), ringAmp(s2))
+                        b.uniform("tide", 0f, 0f, 0f, 0f)
+                        b.makeShader().use { shader ->
+                            interaction.drawPaint.shader = shader
+                            skCanvas.drawRect(Rect.makeWH(w, h), interaction.drawPaint)
+                            interaction.drawPaint.shader = null
+                        }
+                    }
+                } else if (LiquidGlassShader.panelEffect != null) {
+                    val iw = w.toInt().coerceAtLeast(2)
+                    val ih = h.toInt().coerceAtLeast(2)
+                    if (isStatic) {
+                        val key = "P|$iw|$ih|${rad.toInt()}|${tone.value}|$isDark|$alpha|$shine"
+                        if (interaction.cachedStaticKey == key && interaction.cachedStaticImg != null) {
+                            skCanvas.drawImage(interaction.cachedStaticImg!!, 0f, 0f)
+                            return@drawIntoCanvas
+                        }
+                        val owner = LiquidGlassBackdropState.extractOwnerSurface(skCanvas)
+                        val offSurf = owner?.let { s -> runCatching { s.makeSurface(iw, ih) }.getOrNull() }
+                            ?: Surface.makeRasterN32Premul(iw, ih)
+                        offSurf.use { surf ->
+                            surf.canvas.clear(0)
+                            RuntimeShaderBuilder(LiquidGlassShader.panelEffect!!).use { b ->
+                                b.uniform("dim", w, h)
+                                b.uniform("rad", rad)
+                                b.uniform("rim", rimDp.toPx())
+                                b.uniform("tone", tone.red, tone.green, tone.blue)
+                                b.uniform("dark", if (isDark) 1f else 0f)
+                                b.uniform("alpha", alpha)
+                                b.uniform("shine", shine)
+                                b.uniform("px", px)
+                                b.uniform("spot", -999f, -999f)
+                                b.uniform("glow", 0f)
+                                b.uniform("ring0", 0f, 0f, 0f, 0f)
+                                b.uniform("ring1", 0f, 0f, 0f, 0f)
+                                b.uniform("ring2", 0f, 0f, 0f, 0f)
+                                b.uniform("time", 0f)
+                                b.makeShader().use { shader ->
+                                    interaction.drawPaint.shader = shader
+                                    surf.canvas.drawRect(Rect.makeWH(w, h), interaction.drawPaint)
+                                    interaction.drawPaint.shader = null
+                                }
+                            }
+                            val snap = surf.makeImageSnapshot()
+                            interaction.cachedStaticImg?.close()
+                            interaction.cachedStaticImg = snap
+                            interaction.cachedStaticKey = key
+                            skCanvas.drawImage(snap, 0f, 0f)
+                        }
+                        return@drawIntoCanvas
+                    }
+                    RuntimeShaderBuilder(LiquidGlassShader.panelEffect!!).use { b ->
+                        b.uniform("dim", w, h)
+                        b.uniform("rad", rad)
+                        b.uniform("rim", rimDp.toPx())
+                        b.uniform("tone", tone.red, tone.green, tone.blue)
+                        b.uniform("dark", if (isDark) 1f else 0f)
+                        b.uniform("alpha", alpha)
+                        b.uniform("shine", shine)
+                        b.uniform("px", px)
+                        b.uniform("spot", pointerPos.x, pointerPos.y)
+                        b.uniform("glow", if (hovered) 0.95f else 0f)
+                        b.uniform("ring0", s0.x, s0.y, ringR(s0), ringAmp(s0))
+                        b.uniform("ring1", s1.x, s1.y, ringR(s1), ringAmp(s1))
+                        b.uniform("ring2", s2.x, s2.y, ringR(s2), ringAmp(s2))
+                        b.uniform("time", nowSec % 60f)
+                        b.makeShader().use { shader ->
+                            interaction.drawPaint.shader = shader
+                            skCanvas.drawRect(Rect.makeWH(w, h), interaction.drawPaint)
+                            interaction.drawPaint.shader = null
+                        }
+                    }
                 }
             }
         }

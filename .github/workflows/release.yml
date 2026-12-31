@@ -38,6 +38,8 @@ jobs:
             githubRepo              = "$env:GH_REPO"
           } | ConvertTo-Json
           Set-Content -Path "resources/publish-config.json" -Value $cfg -Encoding UTF8
+          New-Item -ItemType Directory -Force -Path "desktop-kt/app-resources/common" | Out-Null
+          Set-Content -Path "desktop-kt/app-resources/common/publish-config.json" -Value $cfg -Encoding UTF8
 
       - name: Build Native Windows Installer (.exe) and Portable Image via jpackage
         shell: pwsh

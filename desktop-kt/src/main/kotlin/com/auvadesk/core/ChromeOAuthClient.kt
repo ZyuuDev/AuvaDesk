@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
@@ -23,8 +24,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * RFC 8252 Native Desktop OAuth 2.0 + PKCE opening the user's real Chrome/default browser
- * (1-click sign-in without re-typing Google passwords).
+ * RFC 8252 Native Desktop OAuth 2.0 + PKCE opening the user's Chrome/default browser.
  */
 class ChromeOAuthClient(private val http: OkHttpClient) {
     @Serializable
@@ -39,8 +39,9 @@ class ChromeOAuthClient(private val http: OkHttpClient) {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val sessionFile = File(PublishConfigManager.getAppDataDir(), "google-oauth-kt.json")
-    private var session: StoredSession? = loadSession()
+    @Volatile private var session: StoredSession? = loadSession()
     @Volatile private var activeServer: HttpServer? = null
+    @Volatile private var pendingFuture: CompletableFuture<String?>? = null
 
     private fun loadSession(): StoredSession? {
         return runCatching {
@@ -74,6 +75,8 @@ class ChromeOAuthClient(private val http: OkHttpClient) {
     }
 
     fun cancelPending() {
+        runCatching { pendingFuture?.complete(null) }
+        pendingFuture = null
         runCatching { activeServer?.stop(0) }
         activeServer = null
     }
@@ -83,6 +86,9 @@ class ChromeOAuthClient(private val http: OkHttpClient) {
         if (!PublishConfigManager.isOAuthConfigured()) {
             return@withContext false to "OAuth Client ID belum dikonfigurasi di publish-config.local.json"
         }
+        if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            return@withContext false to "Browser desktop tidak tersedia pada sistem ini"
+        }
         cancelPending()
         val verifierBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val verifier = Base64.getUrlEncoder().withoutPadding().encodeToString(verifierBytes)
@@ -91,6 +97,7 @@ class ChromeOAuthClient(private val http: OkHttpClient) {
         val state = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also { SecureRandom().nextBytes(it) })
 
         val codeFuture = CompletableFuture<String?>()
+        pendingFuture = codeFuture
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val port = server.address.port
         val redirectUri = "http://127.0.0.1:$port/callback"
@@ -129,9 +136,7 @@ class ChromeOAuthClient(private val http: OkHttpClient) {
                 "&state=${enc(state)}" +
                 "&access_type=offline&prompt=select_account"
 
-            if (Desktop.isDesktopSupported()) {
-                Desktop.getDesktop().browse(URI(authUrl))
-            }
+            Desktop.getDesktop().browse(URI(authUrl))
             val code = runCatching { codeFuture.get(180, TimeUnit.SECONDS) }.getOrNull()
                 ?: return@withContext false to "Login dibatalkan atau waktu habis"
 
@@ -145,22 +150,24 @@ class ChromeOAuthClient(private val http: OkHttpClient) {
                 .build()
             val tokenReq = Request.Builder().url("https://oauth2.googleapis.com/token").post(form).build()
             http.newCall(tokenReq).execute().use { res ->
+                if (!res.isSuccessful) return@withContext false to "Gagal menukar token Google (HTTP ${res.code})"
                 val obj = json.parseToJsonElement(res.body?.string() ?: "{}").jsonObject
-                val access = obj["access_token"]?.jsonPrimitive?.content ?: return@withContext false to "Gagal menukar token Google"
-                val refresh = obj["refresh_token"]?.jsonPrimitive?.content
-                val expiresIn = obj["expires_in"]?.jsonPrimitive?.content?.toLongOrNull() ?: 3600L
+                val access = obj["access_token"]?.jsonPrimitive?.contentOrNull ?: return@withContext false to "Token akses Google kosong"
+                val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull
+                val expiresIn = obj["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600L
 
-                // Fetch profile
                 val profReq = Request.Builder()
                     .url("https://www.googleapis.com/oauth2/v3/userinfo")
                     .header("Authorization", "Bearer $access")
                     .get().build()
                 var name: String? = null; var email: String? = null; var pic: String? = null
                 http.newCall(profReq).execute().use { pr ->
-                    val po = json.parseToJsonElement(pr.body?.string() ?: "{}").jsonObject
-                    name = po["name"]?.jsonPrimitive?.content
-                    email = po["email"]?.jsonPrimitive?.content
-                    pic = po["picture"]?.jsonPrimitive?.content
+                    if (pr.isSuccessful) {
+                        val po = json.parseToJsonElement(pr.body?.string() ?: "{}").jsonObject
+                        name = po["name"]?.jsonPrimitive?.contentOrNull
+                        email = po["email"]?.jsonPrimitive?.contentOrNull
+                        pic = po["picture"]?.jsonPrimitive?.contentOrNull
+                    }
                 }
                 saveSession(StoredSession(access, refresh, System.currentTimeMillis() + expiresIn * 1000L, name, email, pic))
                 true to "Berhasil masuk sebagai ${name ?: email ?: "Akun Google"}"

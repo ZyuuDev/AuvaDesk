@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -16,9 +18,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,56 +39,100 @@ import com.auvadesk.state.AppController
 import com.auvadesk.ui.components.CoverArtImage
 import com.auvadesk.ui.shaders.liquidGlass
 import com.auvadesk.ui.theme.LocalAuvaPalette
+import com.auvadesk.ui.theme.trackTextInputFocus
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Cari Screen matching ref_02_cari.png 1:1:
- *  - Giant editable search heading at top-left + round clear button on right
+ * Cari Screen:
+ *  - Auto-focused giant editable search heading + round clear button
  *  - Liquid Glass segmented filter pill: Semua | Lagu | Album | Artis | Playlist | Video
  *  - Glass suggestion chips row
- *  - Big square Top Result card on left + 5 borderless top songs on right (with duration)
- *  - Circular Artis row + Albums & Playlists rows below!
+ *  - Big square Top Result card on left + top songs (expanded list on Songs/Videos filter)
+ *  - Separate Artists, Albums, and Playlists rows below
  */
 @Composable
 fun SearchScreen(app: AppController) {
     val pal = LocalAuvaPalette.current
     val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("all") }
     var loading by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<SearchResult?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var lastExecutedKey by remember { mutableStateOf("") }
 
-    fun triggerSearch(q: String, f: String) {
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun executeSearch(q: String, f: String, force: Boolean = false) {
         val clean = q.trim()
-        if (clean.isEmpty()) { result = null; return }
-        // Direct link detection -> open ExternalPreview immediately!
+        if (clean.isEmpty()) {
+            searchJob?.cancel()
+            result = null
+            errorMsg = null
+            loading = false
+            lastExecutedKey = ""
+            return
+        }
+        val key = "$clean|$f"
+        if (!force && key == lastExecutedKey) return
+        lastExecutedKey = key
+
+        searchJob?.cancel()
+        errorMsg = null
+
+        // Direct link detection -> open ExternalPreview safely
         if (clean.startsWith("http://") || clean.startsWith("https://")) {
-            scope.launch {
+            searchJob = scope.launch {
                 loading = true
-                val (title, src, songs) = app.io.resolveExternalLink(clean)
+                val resolved = runCatching { app.io.resolveExternalLink(clean) }
                 loading = false
-                app.navigate(NavRoute.ExternalPreview(clean, title, src, songs))
+                resolved.onSuccess { (title, src, songs) ->
+                    if (songs.isEmpty()) {
+                        errorMsg = "Tautan tidak berisi lagu yang bisa dibaca."
+                    } else {
+                        app.navigate(NavRoute.ExternalPreview(clean, title, src, songs))
+                    }
+                }.onFailure {
+                    errorMsg = "Gagal membuka tautan: ${it.message ?: "periksa koneksi"}"
+                }
             }
             return
         }
-        loading = true
-        scope.launch {
+
+        searchJob = scope.launch {
+            loading = true
             if (app.settings.saveSearches) {
-                app.db.recordSearch(clean)
-                app.recentSearches = app.db.getRecentSearches()
+                runCatching { app.db.recordSearch(clean) }
+                app.recentSearches = runCatching { app.db.getRecentSearches() }.getOrDefault(app.recentSearches)
             }
-            result = app.ytm.search(clean, f, app.settings.contentCountry, app.settings.language)
+            val fetched = runCatching { app.ytm.search(clean, f, app.settings.contentCountry, app.settings.language) }
             loading = false
+            fetched.onSuccess { res ->
+                result = res
+                errorMsg = null
+            }.onFailure {
+                errorMsg = "Pencarian gagal: ${it.message ?: "periksa koneksi"}"
+            }
         }
     }
 
     LaunchedEffect(query, filter) {
-        if (query.trim().length >= 2) {
+        val clean = query.trim()
+        if (clean.length >= 2) {
             delay(320L)
-            triggerSearch(query, filter)
-        } else if (query.isBlank()) {
+            executeSearch(clean, filter)
+        } else if (clean.isEmpty()) {
+            searchJob?.cancel()
             result = null
+            errorMsg = null
+            loading = false
+            lastExecutedKey = ""
         }
     }
 
@@ -89,7 +142,6 @@ fun SearchScreen(app: AppController) {
             .verticalScroll(rememberScrollState())
             .padding(start = 88.dp, end = 28.dp, top = 74.dp, bottom = 112.dp)
     ) {
-        // Giant editable heading matching ref_02_cari.png ("hivi")
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.weight(1f)) {
                 if (query.isEmpty()) {
@@ -106,15 +158,29 @@ fun SearchScreen(app: AppController) {
                     singleLine = true,
                     textStyle = TextStyle(color = pal.textPrimary, fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.2).sp),
                     cursorBrush = SolidColor(pal.accent),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .trackTextInputFocus(app)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter) {
+                                executeSearch(query, filter, force = true)
+                                true
+                            } else false
+                        }
                 )
             }
             if (query.isNotEmpty()) {
                 Box(
-                    modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable { query = ""; result = null },
+                    modifier = Modifier.size(36.dp).clip(CircleShape).background(pal.chipBg).clickable {
+                        query = ""
+                        result = null
+                        errorMsg = null
+                        lastExecutedKey = ""
+                    },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Close, "Hapus teks", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, "Hapus teks", tint = pal.textPrimary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -154,8 +220,11 @@ fun SearchScreen(app: AppController) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .clickable { query = chip; triggerSearch(chip, filter) }
+                            .background(pal.chipBg)
+                            .clickable {
+                                query = chip
+                                executeSearch(chip, filter, force = true)
+                            }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -176,9 +245,23 @@ fun SearchScreen(app: AppController) {
             return
         }
 
+        if (errorMsg != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.cardSurface).padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(errorMsg!!, color = pal.textPrimary, fontSize = 14.sp)
+                Button(
+                    onClick = { executeSearch(query, filter, force = true) },
+                    colors = ButtonDefaults.buttonColors(containerColor = pal.activePillBg, contentColor = pal.activePillInk)
+                ) { Text("Coba lagi", fontWeight = FontWeight.Bold) }
+            }
+            return
+        }
+
         val res = result
         if (res == null) {
-            // Empty state: mood genres & recent searches
             Text("Jelajahi Suasana & Genre", color = pal.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             val quickGenres = listOf("Pop Indonesia", "Indie Santai", "Lo-fi Fokus", "K-Pop", "J-Pop", "Pop Jawa", "Acoustic", "Hujan + Perasaan", "Rock Klasik", "Jazz Malam")
@@ -187,7 +270,10 @@ fun SearchScreen(app: AppController) {
                     row.forEach { g ->
                         Box(
                             modifier = Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(16.dp)).background(pal.cardSurface)
-                                .clickable { query = g; triggerSearch(g, filter) }
+                                .clickable {
+                                    query = g
+                                    executeSearch(g, filter, force = true)
+                                }
                                 .padding(14.dp),
                             contentAlignment = Alignment.BottomStart
                         ) {
@@ -199,50 +285,60 @@ fun SearchScreen(app: AppController) {
             return
         }
 
-        // ---- TOP RESULT + 5 TOP SONGS ROW (matching ref_02_cari.png!) ----
-        val topArtist = res.artists.firstOrNull()
-        val topSong = res.songs.firstOrNull()
-        if (topArtist != null || topSong != null) {
+        val hasAny = res.songs.isNotEmpty() || res.videos.isNotEmpty() || res.artists.isNotEmpty() || res.albums.isNotEmpty() || res.playlists.isNotEmpty()
+        if (!hasAny) {
+            Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(18.dp)).background(pal.cardSurface), contentAlignment = Alignment.Center) {
+                Text("Tidak ditemukan hasil untuk \"$query\".", color = pal.textSecondary, fontSize = 14.sp)
+            }
+            return
+        }
+
+        // ---- TOP RESULT + SONGS / VIDEOS ----
+        val displaySongs = if (filter == "videos") res.videos.ifEmpty { res.songs } else res.songs
+        val songLimit = if (filter == "songs" || filter == "videos") 20 else 5
+        val topArtist = if (filter == "all" || filter == "artists") res.artists.firstOrNull() else null
+        val topSong = displaySongs.firstOrNull()
+
+        if ((filter == "all" && (topArtist != null || topSong != null)) || ((filter == "songs" || filter == "videos") && displaySongs.isNotEmpty())) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                // Left big square Top Result card
-                Box(
-                    modifier = Modifier
-                        .size(260.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable {
-                            if (topArtist != null) app.openShelfItem(topArtist)
-                            else if (topSong != null) app.playSong(topSong, res.songs)
-                        }
-                ) {
-                    CoverArtImage(topArtist?.thumbnailUrl ?: topSong?.thumbnailUrl, null, Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
-                    Row(
-                        modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.Bottom
+                if (filter == "all" && (topArtist != null || topSong != null)) {
+                    Box(
+                        modifier = Modifier
+                            .size(260.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable {
+                                if (topArtist != null) app.openShelfItem(topArtist)
+                                else if (topSong != null) app.playSong(topSong, displaySongs)
+                            }
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(topArtist?.title ?: topSong?.title ?: "", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(topArtist?.subtitle ?: topSong?.artistNames ?: "", color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, maxLines = 1)
-                        }
-                        Box(
-                            modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White)
-                                .clickable { if (topSong != null) app.playSong(topSong, res.songs) },
-                            contentAlignment = Alignment.Center
+                        CoverArtImage(topArtist?.thumbnailUrl ?: topSong?.thumbnailUrl, null, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))))
+                        Row(
+                            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.Bottom
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, "Putar", tint = Color.Black, modifier = Modifier.size(26.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(topArtist?.title ?: topSong?.title ?: "", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(topArtist?.subtitle ?: topSong?.artistNames ?: "", color = Color.White.copy(alpha = 0.78f), fontSize = 12.5.sp, maxLines = 1)
+                            }
+                            Box(
+                                modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White)
+                                    .clickable { if (topSong != null) app.playSong(topSong, displaySongs) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, "Putar", tint = Color.Black, modifier = Modifier.size(26.dp))
+                            }
                         }
                     }
                 }
 
-                // Right 5 borderless top songs matching ref_02_cari.png
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val displaySongs = if (filter == "videos") res.videos.ifEmpty { res.songs } else res.songs
-                    displaySongs.take(5).forEach { s ->
+                    displaySongs.take(songLimit).forEachIndexed { idx, s ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { app.playSong(s, displaySongs) }
+                                .clickable { app.playSong(s, displaySongs, idx) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -264,12 +360,12 @@ fun SearchScreen(app: AppController) {
         }
 
         // ---- ARTISTS CIRCULAR ROW ----
-        if (res.artists.isNotEmpty()) {
+        if (res.artists.isNotEmpty() && (filter == "all" || filter == "artists")) {
             Spacer(Modifier.height(28.dp))
             Text("Artis", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                items(res.artists.take(12)) { ar ->
+                items(res.artists.take(14)) { ar ->
                     Column(
                         modifier = Modifier.width(124.dp).clickable { app.openShelfItem(ar) },
                         horizontalAlignment = Alignment.CenterHorizontally
@@ -283,14 +379,30 @@ fun SearchScreen(app: AppController) {
             }
         }
 
-        // ---- ALBUMS & PLAYLISTS ----
-        val collections = res.albums + res.playlists
-        if (collections.isNotEmpty()) {
+        // ---- ALBUMS ROW ----
+        if (res.albums.isNotEmpty() && (filter == "all" || filter == "albums")) {
             Spacer(Modifier.height(28.dp))
-            Text("Album & Playlist", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Album", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(collections.take(14)) { col ->
+                items(res.albums.take(14)) { col ->
+                    Column(modifier = Modifier.width(156.dp).clickable { app.openShelfItem(col) }) {
+                        CoverArtImage(col.thumbnailUrl, col.title, Modifier.size(156.dp).clip(RoundedCornerShape(16.dp)))
+                        Spacer(Modifier.height(8.dp))
+                        Text(col.title, color = pal.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(col.subtitle, color = pal.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // ---- PLAYLISTS ROW ----
+        if (res.playlists.isNotEmpty() && (filter == "all" || filter == "playlists")) {
+            Spacer(Modifier.height(28.dp))
+            Text("Playlist", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(res.playlists.take(14)) { col ->
                     Column(modifier = Modifier.width(156.dp).clickable { app.openShelfItem(col) }) {
                         CoverArtImage(col.thumbnailUrl, col.title, Modifier.size(156.dp).clip(RoundedCornerShape(16.dp)))
                         Spacer(Modifier.height(8.dp))
