@@ -404,8 +404,9 @@ class ImporterExporter(
                 val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.removePrefix("v") ?: currentVersion
                 val notes = obj["body"]?.jsonPrimitive?.contentOrNull
                 val assets = obj["assets"] as? JsonArray
-                val dl = assets?.mapNotNull { (it as? JsonObject)?.get("browser_download_url")?.jsonPrimitive?.contentOrNull }
-                    ?.firstOrNull { it.endsWith(".exe", true) || it.endsWith(".msi", true) }
+                val urls = assets?.mapNotNull { (it as? JsonObject)?.get("browser_download_url")?.jsonPrimitive?.contentOrNull }.orEmpty()
+                val dl = urls.firstOrNull { it.contains("Setup", true) && it.endsWith(".exe", true) }
+                    ?: urls.firstOrNull { it.endsWith(".exe", true) || it.endsWith(".msi", true) }
                     ?: obj["html_url"]?.jsonPrimitive?.contentOrNull
                 val newer = tag != currentVersion && compareSemver(tag, currentVersion) > 0
                 UpdateState(
