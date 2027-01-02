@@ -1,10 +1,16 @@
-# AuvaDesk v3.0.1
+# AuvaDesk v3.0.2
 
 Native Windows desktop music player, GPU-accelerated Liquid Glass interface, real-time PCM DSP & DJ Studio, synced lyrics, multi-instrument chords, and music companion built with **Kotlin + Compose Multiplatform Desktop + Skia GPU (SKSL Shaders) + Concentus Opus + JAAD AAC + OkHttp + JNA + SQLite**.
 
 Created by **Arrasyd Nanda Fairuz** ([ZyuuDev](https://github.com/ZyuuDev)).
 
 ---
+
+## What's new in v3.0.2
+
+- AuvaDesk checks for a new Windows release on startup and shows an in-app notification.
+- Download and install updates from the notification or **Pengaturan > Tentang**. The installer is verified before it runs.
+- If you have v3.0.0 or v3.0.1, use the v3.0.2 Setup installer once to receive future updates in the app.
 
 ## What's new in v3.0.1
 

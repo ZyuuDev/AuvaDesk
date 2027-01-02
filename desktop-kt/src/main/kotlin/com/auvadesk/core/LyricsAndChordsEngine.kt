@@ -17,7 +17,7 @@ import kotlin.math.abs
  */
 class LyricsAndChordsEngine(private val http: OkHttpClient, private val db: AuvaDatabase) {
     companion object {
-        private const val UA = "AuvaDesk/3.0.1 (Native Desktop Music Studio)"
+        private const val UA = "AuvaDesk/3.0.2 (Native Desktop Music Studio)"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         val ALL_PROVIDERS = listOf("File", "BetterLyrics", "LrcLib", "LyricsPlus")
         val NOTES_SHARP = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")

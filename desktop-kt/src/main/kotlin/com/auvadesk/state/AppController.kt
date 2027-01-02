@@ -38,6 +38,7 @@ class AppController {
     val oauth = ChromeOAuthClient(ytm.httpClient)
     val liveRoom = LiveRoomManager(ytm.httpClient)
     val io = ImporterExporter(db, ytm, ytm.httpClient)
+    private val updater = WindowsUpdater(ytm.httpClient, PublishConfigManager.getAppDataDir().resolve("updates"))
 
     val playbackClock = PlaybackClockState()
 
@@ -116,6 +117,13 @@ class AppController {
     var accountInfo by mutableStateOf(AccountInfo())
     var liveRoomState by mutableStateOf(LiveRoomState())
     var updateState by mutableStateOf(UpdateState())
+        private set
+    var updateNoticeVisible by mutableStateOf(false)
+        private set
+    var exitForUpdate by mutableStateOf(false)
+        private set
+    private var availableUpdate: WindowsUpdate? = null
+    private var updateJob: Job? = null
     var dynamicIslandVisible by mutableStateOf(false)
     var miniPlayerVisible by mutableStateOf(false)
 
@@ -229,10 +237,56 @@ class AppController {
 
         loadHomeFeed()
         startTicker()
-        if (loadedSettings.autoCheckUpdates) {
-            scope.launch {
-                val st = io.checkGitHubUpdate()
-                withContext(Dispatchers.Swing) { updateState = st }
+        if (loadedSettings.autoCheckUpdates) checkForUpdate()
+    }
+
+    fun checkForUpdate() = runUpdateAction("checking") {
+        availableUpdate = null
+        updateState = updateState.copy(latestVersion = null, progressPct = 0)
+        val update = updater.check(updateState.currentVersion)
+        availableUpdate = update
+        updateState = updateState.copy(
+            status = if (update == null) "not-available" else "available",
+            latestVersion = update?.version,
+            progressPct = 0
+        )
+        updateNoticeVisible = update != null
+    }
+
+    fun dismissUpdateNotice() {
+        updateNoticeVisible = false
+    }
+
+    fun downloadUpdate() {
+        val update = availableUpdate ?: return
+        runUpdateAction("downloading") {
+            updateState = updateState.copy(progressPct = 0)
+            updater.download(update) { progress ->
+                withContext(Dispatchers.Swing) { updateState = updateState.copy(progressPct = progress) }
+            }
+            updateState = updateState.copy(status = "downloaded")
+        }
+    }
+
+    fun installUpdate() {
+        val update = availableUpdate ?: return
+        if (updateState.status != "downloaded") return
+        runUpdateAction("installing") {
+            updater.startInstaller(update)
+            exitForUpdate = true
+        }
+    }
+
+    private fun runUpdateAction(status: String, action: suspend () -> Unit) {
+        if (updateJob?.isActive == true || updateState.status == "installing") return
+        updateState = updateState.copy(status = status, error = null)
+        updateJob = uiScope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateState = updateState.copy(status = "error", error = error.message ?: "Pembaruan gagal.")
             }
         }
     }

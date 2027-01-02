@@ -55,7 +55,7 @@ fun main(args: Array<String>) {
  * multi-source lyrics + TTML millisecond precision, Charts, New Releases, and Studio WAV export.
  */
 private fun runSelfTest(): Unit = kotlinx.coroutines.runBlocking {
-    println("=== AUVADESK v3.0.1 NATIVE KOTLIN/SKIA SELF-TEST (SANDBOXED) ===")
+    println("=== AUVADESK v3.0.2 NATIVE KOTLIN/SKIA SELF-TEST (SANDBOXED) ===")
     val sandboxDir = File(System.getProperty("java.io.tmpdir"), "auvadesk-selftest-${System.currentTimeMillis()}").apply { mkdirs() }
     System.setProperty("auvadesk.dataDir", sandboxDir.absolutePath)
 
@@ -196,6 +196,9 @@ private fun runDesktopApp(args: Array<String>) = application {
     val app = remember { AppController().apply { initialize() } }
     val appIcon = remember { buildAuvaAppIconPainter() }
     DisposableEffect(Unit) { onDispose { app.shutdown() } }
+    LaunchedEffect(app.exitForUpdate) {
+        if (app.exitForUpdate) exitApplication()
+    }
 
     var windowVisible by remember { mutableStateOf(true) }
     var customMaximized by remember { mutableStateOf(false) }
@@ -227,7 +230,7 @@ private fun runDesktopApp(args: Array<String>) = application {
     if (app.settings.closeToTray) {
         Tray(
             icon = appIcon,
-            tooltip = "AuvaDesk v3.0.1",
+            tooltip = "AuvaDesk v3.0.2",
             onAction = restoreMainWindow,
             menu = {
                 Item("Buka AuvaDesk") { restoreMainWindow() }
@@ -665,6 +668,10 @@ private fun AuvaDeskShell(
                 ) {
                     Text(msg, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+
+            if (app.updateNoticeVisible) {
+                UpdateNotice(app, Modifier.align(Alignment.TopEnd).padding(top = 68.dp, end = 20.dp))
             }
 
             // Fullscreen Overlays & Modals

@@ -21,7 +21,6 @@ import javax.sound.sampled.AudioSystem
  *  - Export playlist to CSV & M3U8, full Backup & Restore (.auvadesk) with genuine 1-click Undo
  *  - Deduplicated full-length offline downloader + lossless Save Copy
  *  - Async local PC audio folder scanner with accurate duration reading & missing-file pruning
- *  - JSON-parsed GitHub Releases update checker
  */
 class ImporterExporter(
     private val db: AuvaDatabase,
@@ -43,7 +42,7 @@ class ImporterExporter(
 
     @Serializable
     private data class AuvaBackupBundle(
-        val version: String = "3.0.1",
+        val version: String = "3.0.2",
         val exportedAt: Long = System.currentTimeMillis(),
         val settings: AppSettings = AppSettings(),
         val likedSongs: List<Song> = emptyList(),
@@ -391,43 +390,5 @@ class ImporterExporter(
         }
         db.replaceLocalSongs(found)
         found
-    }
-
-    suspend fun checkGitHubUpdate(currentVersion: String = "3.0.1"): UpdateState = withContext(Dispatchers.IO) {
-        val cfg = PublishConfigManager.getConfig()
-        val url = "https://api.github.com/repos/${cfg.githubOwner}/${cfg.githubRepo}/releases/latest"
-        runCatching {
-            val req = Request.Builder().url(url).header("Accept", "application/vnd.github+json").header("User-Agent", "AuvaDesk/$currentVersion").get().build()
-            http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@withContext UpdateState(status = "not-available", currentVersion = currentVersion)
-                val obj = json.parseToJsonElement(res.body?.string() ?: "{}").jsonObject
-                val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.removePrefix("v") ?: currentVersion
-                val notes = obj["body"]?.jsonPrimitive?.contentOrNull
-                val assets = obj["assets"] as? JsonArray
-                val urls = assets?.mapNotNull { (it as? JsonObject)?.get("browser_download_url")?.jsonPrimitive?.contentOrNull }.orEmpty()
-                val dl = urls.firstOrNull { it.contains("Setup", true) && it.endsWith(".exe", true) }
-                    ?: urls.firstOrNull { it.endsWith(".exe", true) || it.endsWith(".msi", true) }
-                    ?: obj["html_url"]?.jsonPrimitive?.contentOrNull
-                val newer = tag != currentVersion && compareSemver(tag, currentVersion) > 0
-                UpdateState(
-                    status = if (newer) "available" else "not-available",
-                    currentVersion = currentVersion,
-                    latestVersion = tag,
-                    releaseNotes = notes,
-                    downloadUrl = dl
-                )
-            }
-        }.getOrElse { UpdateState(status = "error", currentVersion = currentVersion, error = it.message) }
-    }
-
-    private fun compareSemver(a: String, b: String): Int {
-        fun cleanParts(v: String) = v.substringBefore("-").split(".").map { it.toIntOrNull() ?: 0 }
-        val pa = cleanParts(a)
-        val pb = cleanParts(b)
-        for (i in 0 until maxOf(pa.size, pb.size)) {
-            val diff = (pa.getOrElse(i) { 0 }) - (pb.getOrElse(i) { 0 })
-            if (diff != 0) return diff
-        }
-        return 0
     }
 }

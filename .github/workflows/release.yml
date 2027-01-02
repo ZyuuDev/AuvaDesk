@@ -47,7 +47,7 @@ jobs:
         working-directory: desktop-kt
         run: |
           $ver = ($env:GITHUB_REF_NAME -replace '^v', '')
-          if (-not $ver -or $ver -notmatch '^\d+\.\d+\.\d+') { $ver = '3.0.1' }
+          if (-not $ver -or $ver -notmatch '^\d+\.\d+\.\d+') { $ver = '3.0.2' }
           Write-Output "Building AuvaDesk version $ver"
 
           .\gradlew.bat test createDistributable packageExe --no-daemon --console=plain

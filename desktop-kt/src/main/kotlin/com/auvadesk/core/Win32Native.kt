@@ -149,7 +149,7 @@ object Win32Native {
         val javaVer = System.getProperty("java.version")
         val pwr = getPowerInfo()
         return buildString {
-            appendLine("AuvaDesk v3.0.1 (Kotlin + Compose Multiplatform + Skia GPU)")
+            appendLine("AuvaDesk v3.0.2 (Kotlin + Compose Multiplatform + Skia GPU)")
             appendLine("OS: $os")
             appendLine("Runtime: OpenJDK $javaVer | CPU: ${rt.availableProcessors()} core")
             appendLine("Memori JVM: $memMb MB terpakai ($allocMb MB / maks $maxMb MB) | Baterai: ${pwr.batteryPercent}% (${if (pwr.onBattery) "Baterai" else "Listrik"})")

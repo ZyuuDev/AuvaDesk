@@ -5,7 +5,7 @@
 Unicode True
 
 !ifndef APP_VERSION
-  !define APP_VERSION "3.0.1"
+  !define APP_VERSION "3.0.2"
 !endif
 !ifndef DIST_DIR
   !define DIST_DIR "..\build\compose\binaries\main\app\AuvaDesk"
@@ -55,12 +55,19 @@ ShowUnInstDetails show
 
 Var IsAutoUpdate
 Var ForceRunAfter
+Var UpdateParentPid
 
 Function .onInit
   StrCpy $IsAutoUpdate "0"
   StrCpy $ForceRunAfter "0"
 
   ${GetParameters} $R0
+
+  ClearErrors
+  ${GetOptions} $R0 "--auvadesk-pid=" $UpdateParentPid
+  ${If} ${Errors}
+    StrCpy $UpdateParentPid ""
+  ${EndIf}
 
   ; electron-updater v2.2.0 invokes: Setup.exe --updated --force-run
   ClearErrors
@@ -78,14 +85,38 @@ Function .onInit
 FunctionEnd
 
 Section "Install" SecMain
-  ; Allow existing AuvaDesk (Electron v2.2.0 or previous v3) to exit cleanly, then ensure file locks are free
-  ${If} $IsAutoUpdate == "1"
-    Sleep 1400
+  ${If} $UpdateParentPid != ""
+    ; Wait for the updating app to save its settings and exit.
+    StrCpy $4 $UpdateParentPid
+    System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i r4) p .r2'
+    ${If} $2 != 0
+      System::Call 'kernel32::WaitForSingleObject(p r2, i 20000) i .r3'
+      System::Call 'kernel32::CloseHandle(p r2)'
+      ${If} $3 != 0
+        MessageBox MB_ICONSTOP|MB_OK "Tutup AuvaDesk sebelum mencoba memasang pembaruan lagi." /SD IDOK
+        SetErrorLevel 1
+        Abort
+      ${EndIf}
+    ${EndIf}
+    IfFileExists "$INSTDIR\${APP_EXE}" 0 native_ready
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${APP_EXE}", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p .r2'
+    ${If} $2 == -1
+      MessageBox MB_ICONSTOP|MB_OK "Tutup semua jendela AuvaDesk sebelum memasang pembaruan." /SD IDOK
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r2)'
+    native_ready:
+  ${Else}
+    ; The Electron updater does not pass its process ID.
+    ${If} $IsAutoUpdate == "1"
+      Sleep 1400
+    ${EndIf}
+    nsExec::ExecToStack 'taskkill /F /IM ${APP_EXE}'
+    Pop $0
+    Pop $1
+    Sleep 700
   ${EndIf}
-  nsExec::ExecToStack 'taskkill /F /IM ${APP_EXE}'
-  Pop $0
-  Pop $1
-  Sleep 700
 
   SetOutPath "$INSTDIR"
 

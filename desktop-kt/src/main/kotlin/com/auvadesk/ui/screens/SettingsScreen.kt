@@ -24,6 +24,7 @@ import com.auvadesk.core.Win32Native
 import com.auvadesk.state.AppController
 import com.auvadesk.ui.components.DynamicIslandVisualContent
 import com.auvadesk.ui.components.MiniPlayerVisualContent
+import com.auvadesk.ui.components.UpdateControls
 import com.auvadesk.ui.theme.LocalAuvaPalette
 import com.auvadesk.ui.theme.auvaSwitchColors
 import com.auvadesk.ui.theme.auvaTextFieldColors
@@ -31,9 +32,7 @@ import com.auvadesk.ui.theme.trackTextInputFocus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.Desktop
 import java.io.File
-import java.net.URI
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
 
@@ -416,33 +415,14 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
 
                 "about" -> {
                     SettingsGroupCard {
-                        Text("AuvaDesk v3.0.1 untuk Windows", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("AuvaDesk v${app.updateState.currentVersion} untuk Windows", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Karya Arrasyd Nanda Fairuz (ZyuuDev) • Kotlin + Compose Multiplatform Desktop + Skia GPU", color = pal.textSecondary, fontSize = 13.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button(
-                                onClick = {
-                                    scope.launch {
-                                        app.showToast("Memeriksa pembaruan di GitHub ZyuuDev/AuvaDesk...")
-                                        app.updateState = app.io.checkGitHubUpdate()
-                                        app.showToast(
-                                            when (app.updateState.status) {
-                                                "available" -> "Versi baru tersedia: v${app.updateState.latestVersion}!"
-                                                "not-available" -> "AuvaDesk sudah versi terbaru (v3.0.1)"
-                                                else -> "Gagal memeriksa pembaruan"
-                                            }
-                                        )
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = pal.activePillBg, contentColor = pal.activePillInk)
-                            ) { Text("Periksa Pembaruan", fontWeight = FontWeight.Bold) }
-                            val dlUrl = app.updateState.downloadUrl
-                            if (app.updateState.status == "available" && !dlUrl.isNullOrBlank()) {
-                                OutlinedButton(onClick = {
-                                    runCatching { Desktop.getDesktop().browse(URI(dlUrl)) }
-                                }) { Text("Unduh v${app.updateState.latestVersion}") }
-                            }
-                        }
+                        SettingsToggleRow(
+                            "Periksa pembaruan otomatis",
+                            "Tampilkan pemberitahuan saat versi baru tersedia.",
+                            s.autoCheckUpdates
+                        ) { enabled -> app.updateSettings { it.copy(autoCheckUpdates = enabled) } }
+                        UpdateControls(app, showCheck = true)
                         HorizontalDivider(color = pal.divider, modifier = Modifier.padding(vertical = 8.dp))
                         Text("Diagnostik PC", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text(Win32Native.getDiagnosticInfo(), color = pal.textSecondary, fontSize = 12.sp, lineHeight = 18.sp)
