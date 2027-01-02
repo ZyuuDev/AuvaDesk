@@ -2,6 +2,10 @@ package com.auvadesk.core
 
 import kotlinx.coroutines.*
 import java.io.File
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sound.sampled.*
@@ -23,6 +27,14 @@ class AudioEngine(
     companion object {
         val EQ_FREQS = doubleArrayOf(32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
         const val SR = AudioDecoders.OUTPUT_SAMPLE_RATE
+
+        internal fun limitPlaybackPeak(sample: Double, bypass: Boolean): Double {
+            val knee = 0.9
+            if (bypass || abs(sample) <= knee) return sample
+            val headroom = 1.0 - knee
+            val limited = knee + headroom * tanh((abs(sample) - knee) / headroom)
+            return Math.copySign(limited, sample)
+        }
     }
 
     data class OutputDeviceInfo(val id: String, val name: String)
@@ -342,7 +354,6 @@ class AudioEngine(
     }
 
     private fun effectiveSpeed(cfg: EqConfig): Float {
-        if (bypassOriginalAB) return 1.0f
         var rate = cfg.playbackRate.coerceIn(0.5f, 2.0f)
         if (abs(studioTempoPct) > 0.05f) {
             rate = (rate * (1f + studioTempoPct / 100f)).coerceIn(0.5f, 2.0f)
@@ -369,32 +380,37 @@ class AudioEngine(
             echoBufL.fill(0f); echoBufR.fill(0f)
             revIdxL = 0; revIdxR = 0; echoIdx = 0; fxSampleCounter = 0L
 
-            val localFile: File? = when {
-                !song.localPath.isNullOrBlank() && File(song.localPath).exists() -> File(song.localPath)
-                else -> {
-                    val dl = db.getDownloads().firstOrNull { it.songId == song.id && it.state == "done" }
-                    dl?.filePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 16_384 }
-                        ?: File(db.cacheDir, "${song.id}.m4a").takeIf { it.exists() && it.length() > 32_768 }
-                        ?: File(db.cacheDir, "${song.id}.webm").takeIf { it.exists() && it.length() > 32_768 }
-                }
-            }
+            val quality = qualityTier
+            val offlineFile = song.localPath?.takeIf(String::isNotBlank)?.let(::File)?.takeIf(File::isFile)
+                ?: db.getDownloads().firstOrNull { it.songId == song.id && it.state == "done" }
+                    ?.filePath?.let(::File)?.takeIf { it.isFile && it.length() > 16_384 }
+            val cachedFiles = listOf("m4a", "webm").map { File(db.cacheDir, "${song.id}.$it") }
+                .filter { it.isFile && it.length() > 32_768 }
+            val cachedFile = if (quality == "hifi") cachedFiles.maxByOrNull(File::length) else cachedFiles.firstOrNull()
 
-            val streamInfo: StreamInfo? = if (localFile == null) {
-                runBlocking { ytm.resolveAudioStream(song.id, qualityTier, preferOpus = false) }
+            var streamInfo = if (offlineFile == null && (cachedFile == null || quality == "hifi")) {
+                runBlocking { ytm.resolveAudioStream(song.id, quality) }
             } else null
+            val localFile = offlineFile ?: cachedFile?.takeUnless { cached ->
+                val stream = streamInfo ?: return@takeUnless false
+                val duration = stream.durationSec ?: song.durationSec ?: 0
+                val streamBytes = stream.contentLength.takeIf { it > 0 }
+                    ?: (stream.bitrateBps.toLong() * duration / 8)
+                stream.url.isNotBlank() && streamBytes > cached.length()
+            }
+            if (localFile != null) streamInfo = null
 
             if (isCancelled()) return
 
-            if (localFile == null && (streamInfo == null || streamInfo.url.isBlank())) {
+            val selectedStream = streamInfo
+            if (localFile == null && selectedStream?.url.isNullOrBlank()) {
                 isLoading = false
                 isPlaying = false
-                onStateChanged?.invoke(false, false, streamInfo?.error ?: "Gagal memuat stream audio")
+                onStateChanged?.invoke(false, false, selectedStream?.error ?: "Gagal memuat stream audio")
                 return
             }
 
-            if (streamInfo?.durationSec != null && streamInfo.durationSec > 0) {
-                durationSec = streamInfo.durationSec.toDouble()
-            }
+            selectedStream?.durationSec?.takeIf { it > 0 }?.let { durationSec = it.toDouble() }
 
             var line = openOutputLine()
             activeLine = line
@@ -418,10 +434,11 @@ class AudioEngine(
                     }
                 }
                 if (!isCancelled()) {
+                    val bypass = bypassOriginalAB
                     // Check Studio Beat Loop boundary
                     val loopStart = studioLoopStartSec
                     val loopEnd = studioLoopEndSec
-                    if (loopStart >= 0.0 && loopEnd > loopStart + 0.4 && timeSec >= loopEnd) {
+                    if (!bypass && loopStart >= 0.0 && loopEnd > loopStart + 0.4 && timeSec >= loopEnd) {
                         loopRequested = true
                         loopTargetSec = loopStart
                     } else {
@@ -445,7 +462,7 @@ class AudioEngine(
                         currentTimeSec = timeSec
                         if (timeSec > durationSec) durationSec = timeSec
                         val cfg = eqConfig
-                        val speed = effectiveSpeed(cfg)
+                        val speed = if (bypass) 1.0f else effectiveSpeed(cfg)
                         val outFrames = (frames / speed).toInt().coerceAtLeast(1)
                         val neededBytes = outFrames * 4
                         if (neededBytes > pcmOutBytes.size) {
@@ -453,29 +470,31 @@ class AudioEngine(
                         }
 
                         val fx = studioActiveFx
-                        val wetReverb = when {
-                            bypassOriginalAB -> 0f
-                            fx == "reverb" -> max(cfg.roomWet, 0.56f)
-                            else -> cfg.roomWet.coerceIn(0f, 0.65f)
-                        }
-                        val is8d = !bypassOriginalAB && cfg.soundStyle == "keliling"
-                        val isLofi = !bypassOriginalAB && (cfg.soundStyle == "lofi" || fx == "bitcrush")
-                        val isRadio = !bypassOriginalAB && fx == "radio"
-                        val isEcho = !bypassOriginalAB && (fx == "echo" || fx == "echo_out")
-                        val isFlanger = !bypassOriginalAB && fx == "flanger"
-                        val isPhaser = !bypassOriginalAB && fx == "phaser"
-                        val isStutter = !bypassOriginalAB && fx == "stutter"
-                        val isGate = !bypassOriginalAB && fx == "gate"
-                        val isReverse = !bypassOriginalAB && fx == "reverse"
-                        val useStudioFilter = !bypassOriginalAB && abs(studioFilterNorm) > 0.04f
+                        val wetReverb = if (fx == "reverb") max(cfg.roomWet, 0.56f) else cfg.roomWet.coerceIn(0f, 0.65f)
+                        val is8d = cfg.soundStyle == "keliling"
+                        val isLofi = cfg.soundStyle == "lofi" || fx == "bitcrush"
+                        val isRadio = fx == "radio"
+                        val isEcho = fx == "echo" || fx == "echo_out"
+                        val isFlanger = fx == "flanger"
+                        val isPhaser = fx == "phaser"
+                        val isStutter = fx == "stutter"
+                        val isGate = fx == "gate"
+                        val isReverse = fx == "reverse"
+                        val useStudioFilter = abs(studioFilterNorm) > 0.04f
 
-                        val preampLin = if (bypassOriginalAB) 1.0 else 10.0.pow(cfg.preampDb / 20.0)
-                        val lufsGain = if (!bypassOriginalAB && cfg.loudnessNormalize) {
-                            val trackLufs = streamInfo?.loudnessDb ?: -14.0
-                            val diff = (cfg.loudnessTargetLufs - trackLufs).coerceIn(-9.0, 9.0)
-                            10.0.pow(diff / 20.0)
-                        } else 1.0
-                        val masterVol = if (muted) 0.0 else volume.toDouble().coerceIn(0.0, 1.5) * fadeMultiplier.toDouble().coerceIn(0.0, 1.0) * preampLin * lufsGain
+                        val masterVol = when {
+                            muted -> 0.0
+                            bypass -> volume.toDouble().coerceIn(0.0, 1.0)
+                            else -> {
+                                val preamp = 10.0.pow(cfg.preampDb / 20.0)
+                                val loudness = if (cfg.loudnessNormalize) {
+                                    val trackLufs = streamInfo?.loudnessDb ?: -14.0
+                                    val diff = (cfg.loudnessTargetLufs - trackLufs).coerceIn(-9.0, 9.0)
+                                    10.0.pow(diff / 20.0)
+                                } else 1.0
+                                volume.toDouble().coerceIn(0.0, 1.5) * fadeMultiplier.toDouble().coerceIn(0.0, 1.0) * preamp * loudness
+                            }
+                        }
                         val trackSpectrum = spectrumConsumers.get() > 0
 
                         var sumLow = 0.0
@@ -492,7 +511,7 @@ class AudioEngine(
                             var l = (pcm[idx0 * 2] * (1f - frac) + pcm[idx1 * 2] * frac).toDouble()
                             var r = (pcm[idx0 * 2 + 1] * (1f - frac) + pcm[idx1 * 2 + 1] * frac).toDouble()
 
-                            if (!bypassOriginalAB) {
+                            if (!bypass) {
                                 when (cfg.stemMode) {
                                     "vocal" -> {
                                         val mid = (l + r) * 0.5
@@ -614,8 +633,8 @@ class AudioEngine(
                                 }
                             }
 
-                            l = tanh(l * masterVol)
-                            r = tanh(r * masterVol)
+                            l = limitPlaybackPeak(l * masterVol, bypass)
+                            r = limitPlaybackPeak(r * masterVol, bypass)
 
                             if (trackSpectrum) {
                                 val mono = (l + r) * 0.5
@@ -666,94 +685,27 @@ class AudioEngine(
 
             if (localFile != null) {
                 AudioDecoders.decodeLocalFile(localFile, startAtSec, stopCheck, frameConsumer)
-            } else if (streamInfo != null) {
-                if (streamInfo.mimeType.contains("webm") || streamInfo.codec.contains("opus", true)) {
-                    val cacheTarget = if (startAtSec <= 0.1) File(db.cacheDir, "${song.id}.webm.part") else null
-                    var clean = false
-                    AudioDecoders.RangeChunkedInputStream(
-                        client = ytm.httpClient,
-                        url = streamInfo.url,
-                        userAgent = streamInfo.userAgent,
-                        knownLength = streamInfo.contentLength,
-                        cacheOutputFile = cacheTarget
-                    ).use { stream ->
-                        AudioDecoders.decodeWebmOpus(stream, startAtSec, stopCheck, frameConsumer)
-                        clean = stream.completedCleanly
-                    }
-                    if (cacheTarget != null && cacheTarget.exists()) {
-                        if (clean && !stopCheck() && cacheTarget.length() > 64_000) {
-                            val finalCache = File(db.cacheDir, "${song.id}.webm")
-                            runCatching {
-                                if (finalCache.exists()) finalCache.delete()
-                                if (cacheTarget.renameTo(finalCache)) {
-                                    db.upsertCachedSong(song, finalCache.length())
-                                    db.enforceCacheLimit(cacheMaxMb)
-                                }
-                            }
-                        } else {
-                            runCatching { cacheTarget.delete() }
+            } else if (selectedStream != null) {
+                var initialError: Exception? = null
+                try {
+                    decodeRemoteStream(song, selectedStream, startAtSec, stopCheck, frameConsumer)
+                } catch (error: Exception) {
+                    if (quality != "hifi" || firstFrameNotified || stopCheck()) throw error
+                    initialError = error
+                }
+                if (quality == "hifi" && !firstFrameNotified && !stopCheck()) {
+                    if (cachedFile?.isFile == true) {
+                        streamInfo = null
+                        AudioDecoders.decodeLocalFile(cachedFile, startAtSec, stopCheck, frameConsumer)
+                    } else {
+                        val fallback = runBlocking { ytm.resolveAudioStream(song.id, "clear") }
+                        if (!stopCheck() && fallback.url.isNotBlank() && fallback.url != selectedStream.url) {
+                            streamInfo = fallback
+                            decodeRemoteStream(song, fallback, startAtSec, stopCheck, frameConsumer)
                         }
                     }
-                } else {
-                    // Instant streaming IOS_PRODUCER DASH Fragmented MP4 (anti-57s + background .m4a cache!)
-                    val cachedM4a = File(db.cacheDir, "${song.id}.m4a")
-                    val partM4a = if (startAtSec <= 0.1) File(db.cacheDir, "${song.id}.m4a.part") else null
-                    var streamedOk = false
-                    var clean = false
-                    AudioDecoders.RangeChunkedInputStream(
-                        client = ytm.httpClient,
-                        url = streamInfo.url,
-                        userAgent = streamInfo.userAgent,
-                        knownLength = streamInfo.contentLength,
-                        cacheOutputFile = partM4a
-                    ).use { stream ->
-                        streamedOk = AudioDecoders.decodeFragmentedMp4AacStream(stream, startAtSec, stopCheck, frameConsumer)
-                        clean = stream.completedCleanly
-                    }
-
-                    if (partM4a != null && partM4a.exists()) {
-                        if (streamedOk && clean && !stopCheck() && partM4a.length() > 32_768) {
-                            runCatching {
-                                if (cachedM4a.exists()) cachedM4a.delete()
-                                if (partM4a.renameTo(cachedM4a)) {
-                                    db.upsertCachedSong(song, cachedM4a.length())
-                                    db.enforceCacheLimit(cacheMaxMb)
-                                }
-                            }
-                        } else if (streamedOk) {
-                            runCatching { partM4a.delete() }
-                        }
-                    }
-
-                    // Graceful fallback ONLY if stream was a rare non-fragmented progressive MP4
-                    if (!streamedOk && !stopCheck()) {
-                        val fallbackPart = File(db.cacheDir, "${song.id}.m4a.part")
-                        var fallbackClean = false
-                        AudioDecoders.RangeChunkedInputStream(
-                            client = ytm.httpClient,
-                            url = streamInfo.url,
-                            userAgent = streamInfo.userAgent,
-                            knownLength = streamInfo.contentLength
-                        ).use { stream ->
-                            fallbackPart.outputStream().use { out ->
-                                val buf = ByteArray(65536)
-                                while (!stopCheck()) {
-                                    val r = stream.read(buf)
-                                    if (r <= 0) break
-                                    out.write(buf, 0, r)
-                                }
-                            }
-                            fallbackClean = stream.completedCleanly
-                        }
-                        if (!stopCheck() && fallbackClean && fallbackPart.length() > 32_768) {
-                            if (cachedM4a.exists()) cachedM4a.delete()
-                            fallbackPart.renameTo(cachedM4a)
-                            db.upsertCachedSong(song, cachedM4a.length())
-                            db.enforceCacheLimit(cacheMaxMb)
-                            AudioDecoders.decodeMp4AacFile(cachedM4a, startAtSec, stopCheck, frameConsumer)
-                        } else {
-                            runCatching { fallbackPart.delete() }
-                        }
+                    if (!firstFrameNotified && !stopCheck()) {
+                        throw initialError ?: IOException("Stream audio tidak dapat diputar")
                     }
                 }
             }
@@ -778,6 +730,72 @@ class AudioEngine(
                 isPlaying = false
                 onStateChanged?.invoke(false, false, e.message ?: "Error pemutaran audio")
             }
+        }
+    }
+
+    private fun decodeRemoteStream(
+        song: Song,
+        info: StreamInfo,
+        startAtSec: Double,
+        shouldStop: () -> Boolean,
+        onFrame: (FloatArray, Int, Double) -> Unit
+    ) {
+        val opus = info.mimeType.contains("webm") || info.codec.contains("opus", true)
+        val extension = if (opus) "webm" else "m4a"
+        val minCacheBytes = if (opus) 64_000L else 32_768L
+        val cached = File(db.cacheDir, "${song.id}.$extension")
+        var staged = if (startAtSec <= 0.1) Files.createTempFile(db.cacheDir.toPath(), "stream-", ".$extension.part").toFile() else null
+        var decodedAudio = false
+        val consumeFrame: (FloatArray, Int, Double) -> Unit = { pcm, frames, time ->
+            onFrame(pcm, frames, time)
+            if (frames > 0) decodedAudio = true
+        }
+
+        try {
+            var needsProgressiveDecode = false
+            var complete = AudioDecoders.RangeChunkedInputStream(
+                ytm.httpClient, info.url, info.userAgent, info.contentLength, cacheOutputFile = staged
+            ).use { stream ->
+                if (opus) AudioDecoders.decodeWebmOpus(stream, startAtSec, shouldStop, consumeFrame)
+                else needsProgressiveDecode = !AudioDecoders.decodeFragmentedMp4AacStream(stream, startAtSec, shouldStop, consumeFrame)
+                stream.completedCleanly
+            }
+
+            if (needsProgressiveDecode && !shouldStop()) {
+                val progressive = staged ?: Files.createTempFile(db.cacheDir.toPath(), "stream-", ".m4a.part").toFile()
+                staged = progressive
+                complete = AudioDecoders.RangeChunkedInputStream(ytm.httpClient, info.url, info.userAgent, info.contentLength).use { stream ->
+                    progressive.outputStream().use { out ->
+                        val buffer = ByteArray(65_536)
+                        while (!shouldStop()) {
+                            val count = stream.read(buffer)
+                            if (count <= 0) break
+                            out.write(buffer, 0, count)
+                        }
+                    }
+                    stream.completedCleanly
+                }
+                if (complete && !shouldStop() && progressive.length() > minCacheBytes) {
+                    AudioDecoders.decodeMp4AacFile(progressive, startAtSec, shouldStop, consumeFrame)
+                }
+            }
+
+            val ready = staged
+            if (ready != null && complete && decodedAudio && !shouldStop() && ready.length() > minCacheBytes) {
+                runCatching {
+                    try {
+                        Files.move(ready.toPath(), cached.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(ready.toPath(), cached.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
+                    val alternate = File(db.cacheDir, "${song.id}.${if (opus) "m4a" else "webm"}")
+                    alternate.delete()
+                    db.upsertCachedSong(song, cached.length() + alternate.length())
+                    db.enforceCacheLimit(cacheMaxMb)
+                }
+            }
+        } finally {
+            staged?.delete()
         }
     }
 }

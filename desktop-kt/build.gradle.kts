@@ -8,13 +8,15 @@ plugins {
 }
 
 group = "com.auvadesk"
-version = "3.0.0"
+version = "3.0.1"
 
 kotlin {
     jvmToolchain(17)
 }
 
 dependencies {
+    testImplementation(kotlin("test-junit"))
+
     implementation(compose.desktop.currentOs)
     implementation(compose.foundation)
     implementation(compose.animation)
@@ -59,7 +61,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AuvaDesk"
-            packageVersion = "3.0.0"
+            packageVersion = project.version.toString()
             description = "AuvaDesk Native Desktop Music Studio"
             vendor = "ZyuuDev"
             copyright = "Copyright (c) 2026 Arrasyd Nanda Fairuz (ZyuuDev)"

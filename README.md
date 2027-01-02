@@ -1,10 +1,16 @@
-# AuvaDesk v3.0.0
+# AuvaDesk v3.0.1
 
 Native Windows desktop music player, GPU-accelerated Liquid Glass interface, real-time PCM DSP & DJ Studio, synced lyrics, multi-instrument chords, and music companion built with **Kotlin + Compose Multiplatform Desktop + Skia GPU (SKSL Shaders) + Concentus Opus + JAAD AAC + OkHttp + JNA + SQLite**.
 
 Created by **Arrasyd Nanda Fairuz** ([ZyuuDev](https://github.com/ZyuuDev)).
 
 ---
+
+## What's new in v3.0.1
+
+- Hold **Dengar asli** to hear the track without sound effects, loudness normalization, or the peak limiter.
+- The standard playback limiter only softens peaks close to full scale.
+- **Kualitas audio > Tinggi** checks available AAC and Opus formats and uses the highest available bitrate. Playback falls back to the cached or standard stream if the selected stream fails to start.
 
 ## Highlights in v3.0.0 (Native Kotlin + Skia GPU)
 

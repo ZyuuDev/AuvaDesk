@@ -416,7 +416,7 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
 
                 "about" -> {
                     SettingsGroupCard {
-                        Text("AuvaDesk v3.0.0 untuk Windows", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("AuvaDesk v3.0.1 untuk Windows", color = pal.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                         Text("Karya Arrasyd Nanda Fairuz (ZyuuDev) • Kotlin + Compose Multiplatform Desktop + Skia GPU", color = pal.textSecondary, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -428,7 +428,7 @@ fun SettingsScreen(app: AppController, initialSection: String = "appearance") {
                                         app.showToast(
                                             when (app.updateState.status) {
                                                 "available" -> "Versi baru tersedia: v${app.updateState.latestVersion}!"
-                                                "not-available" -> "AuvaDesk sudah versi terbaru (v3.0.0)"
+                                                "not-available" -> "AuvaDesk sudah versi terbaru (v3.0.1)"
                                                 else -> "Gagal memeriksa pembaruan"
                                             }
                                         )

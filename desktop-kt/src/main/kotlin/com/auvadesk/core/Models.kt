@@ -469,7 +469,7 @@ data class PublishConfig(
 @Serializable
 data class UpdateState(
     val status: String = "idle", // idle | checking | available | not-available | downloading | downloaded | error
-    val currentVersion: String = "3.0.0",
+    val currentVersion: String = "3.0.1",
     val latestVersion: String? = null,
     val releaseNotes: String? = null,
     val downloadUrl: String? = null,

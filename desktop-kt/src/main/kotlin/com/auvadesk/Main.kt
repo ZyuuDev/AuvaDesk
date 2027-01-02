@@ -55,7 +55,7 @@ fun main(args: Array<String>) {
  * multi-source lyrics + TTML millisecond precision, Charts, New Releases, and Studio WAV export.
  */
 private fun runSelfTest(): Unit = kotlinx.coroutines.runBlocking {
-    println("=== AUVADESK v3.0.0 NATIVE KOTLIN/SKIA SELF-TEST (SANDBOXED) ===")
+    println("=== AUVADESK v3.0.1 NATIVE KOTLIN/SKIA SELF-TEST (SANDBOXED) ===")
     val sandboxDir = File(System.getProperty("java.io.tmpdir"), "auvadesk-selftest-${System.currentTimeMillis()}").apply { mkdirs() }
     System.setProperty("auvadesk.dataDir", sandboxDir.absolutePath)
 
@@ -227,7 +227,7 @@ private fun runDesktopApp(args: Array<String>) = application {
     if (app.settings.closeToTray) {
         Tray(
             icon = appIcon,
-            tooltip = "AuvaDesk v3.0.0",
+            tooltip = "AuvaDesk v3.0.1",
             onAction = restoreMainWindow,
             menu = {
                 Item("Buka AuvaDesk") { restoreMainWindow() }

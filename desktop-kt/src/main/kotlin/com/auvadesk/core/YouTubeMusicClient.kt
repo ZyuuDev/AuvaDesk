@@ -16,7 +16,20 @@ import java.util.concurrent.TimeUnit
  * Radio/Next, Albums, Artists, Playlists, New Releases, Charts (6 countries), Song Versions,
  * and full-length anti-57s Stream Resolution with bounded TTL cache.
  */
-class YouTubeMusicClient {
+class YouTubeMusicClient internal constructor(val httpClient: OkHttpClient) {
+    constructor() : this(
+        OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 48
+                maxRequestsPerHost = 12
+            })
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    )
+
     companion object {
         private const val YTM_BASE = "https://music.youtube.com/youtubei/v1"
         private const val YT_BASE = "https://www.youtube.com/youtubei/v1"
@@ -91,17 +104,6 @@ class YouTubeMusicClient {
             )
         )
     }
-
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .dispatcher(Dispatcher().apply {
-            maxRequests = 48
-            maxRequestsPerHost = 12
-        })
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val visitorLock = Any()
@@ -726,6 +728,7 @@ class YouTubeMusicClient {
         }
         val vd = ensureVisitorData()
         val orderedClients = if (preferOpus) listOf(PLAYER_CLIENTS[1], PLAYER_CLIENTS[0], PLAYER_CLIENTS[2]) else PLAYER_CLIENTS
+        var bestStream: StreamInfo? = null
         var lastError = "No playable audio stream returned"
 
         for (profile in orderedClients) {
@@ -758,7 +761,9 @@ class YouTubeMusicClient {
                     .post(payload.toRequestBody(JSON_MEDIA))
                 if (vd.isNotBlank()) reqBuilder.header("X-Goog-Visitor-Id", vd)
 
-                httpClient.newCall(reqBuilder.build()).execute().use { res ->
+                val call = httpClient.newCall(reqBuilder.build())
+                if (quality == "hifi" && bestStream != null) call.timeout().timeout(3, TimeUnit.SECONDS)
+                call.execute().use { res ->
                     if (!res.isSuccessful) {
                         lastError = "${profile.name} HTTP ${res.code}"
                         return@use
@@ -780,23 +785,29 @@ class YouTubeMusicClient {
                     }.filter { f ->
                         val url = f["url"]?.jsonPrimitive?.contentOrNull
                         val mime = f["mimeType"]?.jsonPrimitive?.contentOrNull ?: ""
-                        !url.isNullOrBlank() && mime.startsWith("audio/")
+                        val supported = when (mime.substringBefore(";")) {
+                            "audio/mp4" -> !mime.contains("codecs=") || mime.contains("mp4a.")
+                            "audio/webm" -> !mime.contains("codecs=") || mime.contains("opus")
+                            else -> false
+                        }
+                        !url.isNullOrBlank() && (if (quality == "hifi") supported else mime.startsWith("audio/"))
                     }
                     if (formats.isEmpty()) {
                         lastError = "${profile.name}: no direct audio URL"
                         return@use
                     }
-                    val opusPool = formats.filter {
+                    fun bitrate(format: JsonObject): Int = format["averageBitrate"]?.jsonPrimitive?.intOrNull
+                        ?: format["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
+
+                    val allSorted = formats.sortedByDescending(::bitrate)
+                    val opusPool = allSorted.filter {
                         val m = it["mimeType"]?.jsonPrimitive?.contentOrNull ?: ""
                         m.contains("webm") || m.contains("opus")
-                    }.sortedByDescending { it["averageBitrate"]?.jsonPrimitive?.intOrNull ?: it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0 }
-                    val allSorted = formats.sortedByDescending {
-                        it["averageBitrate"]?.jsonPrimitive?.intOrNull ?: it["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
                     }
                     val pool = if (preferOpus && opusPool.isNotEmpty()) opusPool else allSorted
                     val chosen = when (quality) {
                         "saver" -> pool.last()
-                        "balanced" -> pool.firstOrNull { (it["averageBitrate"]?.jsonPrimitive?.intOrNull ?: 0) <= 135_000 } ?: pool.first()
+                        "balanced" -> pool.firstOrNull { bitrate(it) in 1..135_000 } ?: pool.first()
                         else -> pool.first()
                     }
                     val mimeRaw = chosen["mimeType"]?.jsonPrimitive?.contentOrNull ?: "audio/webm"
@@ -813,8 +824,7 @@ class YouTubeMusicClient {
                         userAgent = profile.userAgent,
                         mimeType = mimeBase,
                         codec = codec,
-                        bitrateBps = chosen["averageBitrate"]?.jsonPrimitive?.intOrNull
-                            ?: chosen["bitrate"]?.jsonPrimitive?.intOrNull ?: 128_000,
+                        bitrateBps = bitrate(chosen),
                         sampleRateHz = chosen["audioSampleRate"]?.jsonPrimitive?.intOrNull ?: 48_000,
                         loudnessDb = loudness,
                         durationSec = lengthSec,
@@ -822,11 +832,16 @@ class YouTubeMusicClient {
                         source = "innertube:${profile.name}",
                         expiresAt = System.currentTimeMillis() + expiresSec * 1000L
                     )
-                    synchronized(streamCacheLock) { streamCache[key] = info }
-                    return@withContext info
+                    if (quality != "hifi") {
+                        synchronized(streamCacheLock) { streamCache[key] = info }
+                        return@withContext info
+                    }
+                    if (info.bitrateBps > (bestStream?.bitrateBps ?: -1)) bestStream = info
                 }
             }.onFailure { lastError = it.message ?: lastError }
         }
-        StreamInfo(songId = videoId, url = "", error = lastError)
+        val selected = bestStream ?: return@withContext StreamInfo(songId = videoId, url = "", error = lastError)
+        synchronized(streamCacheLock) { streamCache[key] = selected }
+        selected
     }
 }

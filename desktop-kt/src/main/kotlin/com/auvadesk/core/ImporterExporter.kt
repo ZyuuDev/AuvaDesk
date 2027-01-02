@@ -21,7 +21,7 @@ import javax.sound.sampled.AudioSystem
  *  - Export playlist to CSV & M3U8, full Backup & Restore (.auvadesk) with genuine 1-click Undo
  *  - Deduplicated full-length offline downloader + lossless Save Copy
  *  - Async local PC audio folder scanner with accurate duration reading & missing-file pruning
- *  - JSON-parsed GitHub Releases v3.0.0 auto-update checker
+ *  - JSON-parsed GitHub Releases update checker
  */
 class ImporterExporter(
     private val db: AuvaDatabase,
@@ -43,7 +43,7 @@ class ImporterExporter(
 
     @Serializable
     private data class AuvaBackupBundle(
-        val version: String = "3.0.0",
+        val version: String = "3.0.1",
         val exportedAt: Long = System.currentTimeMillis(),
         val settings: AppSettings = AppSettings(),
         val likedSongs: List<Song> = emptyList(),
@@ -393,7 +393,7 @@ class ImporterExporter(
         found
     }
 
-    suspend fun checkGitHubUpdate(currentVersion: String = "3.0.0"): UpdateState = withContext(Dispatchers.IO) {
+    suspend fun checkGitHubUpdate(currentVersion: String = "3.0.1"): UpdateState = withContext(Dispatchers.IO) {
         val cfg = PublishConfigManager.getConfig()
         val url = "https://api.github.com/repos/${cfg.githubOwner}/${cfg.githubRepo}/releases/latest"
         runCatching {

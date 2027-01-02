@@ -5,7 +5,7 @@
 Unicode True
 
 !ifndef APP_VERSION
-  !define APP_VERSION "3.0.0"
+  !define APP_VERSION "3.0.1"
 !endif
 !ifndef DIST_DIR
   !define DIST_DIR "..\build\compose\binaries\main\app\AuvaDesk"

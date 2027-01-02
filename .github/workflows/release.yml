@@ -47,10 +47,10 @@ jobs:
         working-directory: desktop-kt
         run: |
           $ver = ($env:GITHUB_REF_NAME -replace '^v', '')
-          if (-not $ver -or $ver -notmatch '^\d+\.\d+\.\d+') { $ver = '3.0.0' }
+          if (-not $ver -or $ver -notmatch '^\d+\.\d+\.\d+') { $ver = '3.0.1' }
           Write-Output "Building AuvaDesk version $ver"
 
-          .\gradlew.bat createDistributable packageExe --no-daemon --console=plain
+          .\gradlew.bat test createDistributable packageExe --no-daemon --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $distDir = (Resolve-Path "build/compose/binaries/main/app/AuvaDesk").Path
